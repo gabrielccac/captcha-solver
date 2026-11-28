@@ -6,13 +6,18 @@ export async function launchSeleniumBaseBrowser({ python = process.env.TSE_PYTHO
   const env = { ...process.env };
   delete env.OPENROUTER_API_KEY;
   delete env.TSE_API_AUTHORIZATION;
-  const child = spawnImpl(python, ['-u', fileURLToPath(new URL('./launch_browser.py', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  const child = spawnImpl(python, ['-u', fileURLToPath(new URL('./launch_browser.py', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   let exited = false;
   const exit = new Promise(resolve => {
     child.once('exit', () => { exited = true; resolve(); });
     child.once('error', () => { exited = true; resolve(); });
   });
   child.stdin.on('error', () => {});
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-4096); });
+  child.stderr.on('error', () => {});
+  const cause = () => stderr.split(/\r?\n/).map(line => line.trim()).filter(Boolean).pop();
   let stop;
   const closeProcess = () => stop ||= (async () => {
     if (exited) return;
@@ -64,7 +69,8 @@ export async function launchSeleniumBaseBrowser({ python = process.env.TSE_PYTHO
     };
   } catch {
     await closeProcess();
-    throw new Error('Não foi possível abrir o navegador via SeleniumBase/CDP. Configure TSE_PYTHON e instale requirements-browser.txt.');
+    const reason = cause();
+    throw new Error(`SeleniumBase/CDP launch failed. Check TSE_PYTHON and requirements-browser.txt.${reason ? ` Cause: ${reason}` : ''}`);
   } finally {
     clearTimeout(timer);
   }

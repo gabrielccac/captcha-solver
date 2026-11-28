@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { CertidaoBrowserClient } from '../src/browser.js';
+import { CertificateBrowserClient } from '../src/browser.js';
 
 const eleitor = { cpf: '00000000000', nome: 'PESSOA FICTICIA', dataNascimento: '1990-01-01', nomeMae: 'MAE FICTICIA', nomePai: 'PAI FICTICIO' };
 
@@ -102,7 +102,7 @@ function fixture({ outputDir, authStatus = 200, pdfStatus = 200, contentType = '
       return browser;
     }
   };
-  return { client: new CertidaoBrowserClient({ browserType, channel: 'chrome', emissionMode, outputDir, captchaMode, captureOnly, solveChallenge, onLog }), events, auth, authResponse, emitResponse: response => responseListeners.forEach(listener => listener(response)),
+  return { client: new CertificateBrowserClient({ browserType, channel: 'chrome', emissionMode, outputDir, captchaMode, captureOnly, solveChallenge, onLog }), events, auth, authResponse, emitResponse: response => responseListeners.forEach(listener => listener(response)),
     emitRequestFailed: request => requestFailedListeners.forEach(listener => listener(request)), isClosed: () => closed };
 }
 
@@ -118,10 +118,10 @@ test('integra solver automático ao navegador e cancela inferência ao encerrar 
       return new Promise(resolve => signal.addEventListener('abort', () => resolve({ status: 'interrompido', rodadas: 1 }), { once: true }));
     }
   });
-  const state = await f.client.iniciar(eleitor);
+  const state = await f.client.start(eleitor);
   assert.equal(invoked, true);
   assert.equal(state.status, 'resolvendo_captcha');
-  const result = await f.client.cancelar(state.sessao);
+  const result = await f.client.cancel(state.sessao);
   assert.equal(result.status, 'cancelado');
   assert.equal(solverSignal.aborted, true);
 });
@@ -130,9 +130,9 @@ test('pipeline parte dos dados, autentica no browser e salva PDF por HTTP no mes
   const outputDir = await mkdtemp(join(tmpdir(), 'tse-browser-'));
   const f = fixture({ outputDir });
   try {
-    const initial = await f.client.iniciar(eleitor);
+    const initial = await f.client.start(eleitor);
     await f.client.sessions.get(initial.sessao).task;
-    const result = await f.client.consultar(initial.sessao);
+    const result = await f.client.getSession(initial.sessao);
     assert.equal(result.status, 'concluido');
     assert.ok((await readFile(result.resultado.arquivo)).subarray(0, 5).equals(Buffer.from('%PDF-')));
     const post = f.events.find(event => event.post);
@@ -154,11 +154,11 @@ test('pipeline parte dos dados, autentica no browser e salva PDF por HTTP no mes
 
 test('desafio visível suspende emissão até autenticação; cancelamento fecha navegador', async () => {
   const f = fixture({ pending: true, challenge: true });
-  const initial = await f.client.iniciar(eleitor);
+  const initial = await f.client.start(eleitor);
   assert.equal(initial.status, 'aguardando_captcha');
   assert.equal(f.events.some(event => event.post), false);
-  await assert.rejects(f.client.iniciar(eleitor), /andamento/);
-  assert.equal((await f.client.cancelar(initial.sessao)).status, 'cancelado');
+  await assert.rejects(f.client.start(eleitor), /andamento/);
+  assert.equal((await f.client.cancel(initial.sessao)).status, 'cancelado');
   assert.equal(f.isClosed(), true);
   assert.equal(f.events.some(event => event.post), false);
 });
@@ -166,17 +166,17 @@ test('desafio visível suspende emissão até autenticação; cancelamento fecha
 test('filiação única seleciona a opção correspondente no formulário', async () => {
   for (const [field, option] of [['nomePai', 'APENAS NOME DE MÃE'], ['nomeMae', 'APENAS NOME DE PAI']]) {
     const f = fixture({ pending: true });
-    const state = await f.client.iniciar({ ...eleitor, [field]: '' });
+    const state = await f.client.start({ ...eleitor, [field]: '' });
     assert.ok(f.events.some(event => event.selection === option));
-    await f.client.cancelar(state.sessao);
+    await f.client.cancel(state.sessao);
   }
 });
 
 test('recusa autenticação sem chamar endpoint de PDF', async () => {
   const f = fixture({ authStatus: 401 });
-  const state = await f.client.iniciar(eleitor);
+  const state = await f.client.start(eleitor);
   await f.client.sessions.get(state.sessao).task;
-  const result = await f.client.consultar(state.sessao);
+  const result = await f.client.getSession(state.sessao);
   assert.equal(result.status, 'erro');
   assert.match(result.erro, /401/);
   assert.equal(f.events.some(event => event.post), false);
@@ -186,9 +186,9 @@ test('recusa autenticação sem chamar endpoint de PDF', async () => {
 test('erros de PDF não são tratados como sucesso', async () => {
   for (const options of [{ pdfStatus: 403 }, { contentType: 'text/html' }, { pdf: Buffer.from('erro') }]) {
     const f = fixture(options);
-    const state = await f.client.iniciar(eleitor);
+    const state = await f.client.start(eleitor);
     await f.client.sessions.get(state.sessao).task;
-    assert.equal((await f.client.consultar(state.sessao)).status, 'erro');
+    assert.equal((await f.client.getSession(state.sessao)).status, 'erro');
     assert.equal(f.isClosed(), true);
     assert.ok(f.events.some(event => event.disposed));
   }
@@ -196,10 +196,10 @@ test('erros de PDF não são tratados como sucesso', async () => {
 
 test('falha ao abrir navegador é sanitizada e sessão desconhecida é rejeitada', async () => {
   const f = fixture({ failLaunch: true });
-  const state = await f.client.iniciar(eleitor);
+  const state = await f.client.start(eleitor);
   assert.equal(state.status, 'erro');
   assert.equal(state.erro.includes('sensível'), false);
-  await assert.rejects(f.client.consultar('inexistente'), /desconhecida/);
+  await assert.rejects(f.client.getSession('inexistente'), /desconhecida/);
 });
 
 test('diagnóstico distingue token enviado e indicadores da recusa sem exportar conteúdo privado', async () => {
@@ -208,11 +208,11 @@ test('diagnóstico distingue token enviado e indicadores da recusa sem exportar 
     f.authResponse.headers = () => ({ 'content-type': 'application/json' });
     f.authResponse.text = async () => JSON.stringify({ error: 'invalid_grant', error_description: 'CAPTCHA inválido ou expirado: segredo-ficticio' });
     f.authResponse.request = () => ({ method: () => 'POST', postData: () => new URLSearchParams({ token_captcha: token }).toString() });
-    const state = await f.client.iniciar(eleitor);
+    const state = await f.client.start(eleitor);
     f.auth.resolve(f.authResponse);
     await new Promise(resolve => setImmediate(resolve));
     await f.client.close();
-    const result = await f.client.consultar(state.sessao);
+    const result = await f.client.getSession(state.sessao);
     assert.deepEqual(result.diagnosticoAuth, {
       resposta: 'json', motivo: 'captcha', captchaEnviado: Boolean(token), codigo: 'invalid_grant', indicadores: ['invalido', 'expirado']
     });
@@ -221,20 +221,42 @@ test('diagnóstico distingue token enviado e indicadores da recusa sem exportar 
   }
 });
 
+test('an authentication failure never writes the voter payload or token to a diagnostic file', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'certificate-privacy-'));
+  const f = fixture({ pending: true, authStatus: 401 });
+  f.client.diagnosticDir = directory;
+  f.authResponse.request = () => ({
+    method: () => 'POST',
+    postData: () => new URLSearchParams({ cpf: eleitor.cpf, nome: 'PRIVATE-VOTER', token_captcha: 'PRIVATE-TOKEN' }).toString()
+  });
+  f.authResponse.text = async () => 'PRIVATE-RESPONSE';
+  try {
+    const state = await f.client.start(eleitor);
+    f.auth.resolve(f.authResponse);
+    await f.client.sessions.get(state.sessao).task;
+    assert.deepEqual(await readdir(directory), [state.sessao]);
+    assert.deepEqual(await readdir(join(directory, state.sessao)), ['index.jsonl']);
+    assert.doesNotMatch(await readFile(join(directory, state.sessao, 'index.jsonl'), 'utf8'), /PRIVATE-|00000000000/);
+  } finally {
+    await f.client.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('close aguarda limpeza do solver mesmo após a sessão entrar em estado terminal', async () => {
   const solver = Promise.withResolvers();
   const f = fixture({ pending: true, authStatus: 401, captchaMode: 'auto', solveChallenge: () => solver.promise });
-  const state = await f.client.iniciar(eleitor);
+  const state = await f.client.start(eleitor);
   f.auth.resolve(f.authResponse);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal((await f.client.consultar(state.sessao)).status, 'erro');
+  assert.equal((await f.client.getSession(state.sessao)).status, 'erro');
   let finished = false;
   const closing = f.client.close().then(() => { finished = true; });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(finished, false);
   solver.resolve({ status: 'interrompido', rodadas: 1 });
   await closing;
-  const result = await f.client.consultar(state.sessao);
+  const result = await f.client.getSession(state.sessao);
   assert.deepEqual(result.solver, { status: 'interrompido', rodadas: 1 });
   assert.equal(f.client.sessions.get(state.sessao).browser, undefined);
 });
@@ -243,9 +265,9 @@ test('modo browser salva o PDF emitido pela própria página sem duplicar a requ
   const outputDir = await mkdtemp(join(tmpdir(), 'tse-native-'));
   const f = fixture({ outputDir, emissionMode: 'browser' });
   try {
-    const initial = await f.client.iniciar(eleitor);
+    const initial = await f.client.start(eleitor);
     await f.client.sessions.get(initial.sessao).task;
-    const result = await f.client.consultar(initial.sessao);
+    const result = await f.client.getSession(initial.sessao);
     assert.equal(result.status, 'concluido');
     assert.equal((await readFile(result.resultado.arquivo)).subarray(0, 5).toString(), '%PDF-');
     assert.equal(f.events.some(event => event.post || event.blockedBrowserRequest), false);
@@ -259,10 +281,10 @@ test('modo browser salva o PDF emitido pela própria página sem duplicar a requ
 test('modo browser não salva respostas inválidas nem deixa espera pendente ao falhar a autenticação', async () => {
   for (const options of [{ authStatus: 401 }, { pdfStatus: 403 }, { contentType: 'text/html' }, { pdf: Buffer.from('erro') }]) {
     const f = fixture({ ...options, emissionMode: 'browser' });
-    const state = await f.client.iniciar(eleitor);
+    const state = await f.client.start(eleitor);
     await f.client.sessions.get(state.sessao).task;
     await f.client.close();
-    const result = await f.client.consultar(state.sessao);
+    const result = await f.client.getSession(state.sessao);
     assert.equal(result.status, 'erro');
     assert.equal(result.resultado, undefined);
     assert.equal(f.isClosed(), true);
@@ -272,8 +294,8 @@ test('modo browser não salva respostas inválidas nem deixa espera pendente ao 
 
 test('cancelar modo browser fecha as esperas de autenticação e do PDF', async () => {
   const f = fixture({ pending: true, emissionMode: 'browser' });
-  const state = await f.client.iniciar(eleitor);
-  const result = await f.client.cancelar(state.sessao);
+  const state = await f.client.start(eleitor);
+  const result = await f.client.cancel(state.sessao);
   assert.equal(result.status, 'cancelado');
   assert.equal(f.client.sessions.get(state.sessao).browser, undefined);
   assert.equal(f.events.some(event => event.post), false);
@@ -287,10 +309,10 @@ test('autenticação confirmada encerra o solver e informa aceitação sem expor
   const outputDir = await mkdtemp(join(tmpdir(), 'tse-accepted-'));
   f.client.outputDir = outputDir;
   try {
-    const state = await f.client.iniciar(eleitor);
+    const state = await f.client.start(eleitor);
     f.auth.resolve(f.authResponse);
     await f.client.sessions.get(state.sessao).task;
-    const result = await f.client.consultar(state.sessao);
+    const result = await f.client.getSession(state.sessao);
     assert.equal(result.status, 'concluido');
     assert.deepEqual(result.solver, { status: 'aceito', rodadas: 1 });
     assert.equal(JSON.stringify(result).includes('token-ficticio'), false);
@@ -305,7 +327,7 @@ test('emissão produz resumo correlacionado sem payload, tokens ou caminho do PD
   const outputDir = await mkdtemp(join(tmpdir(), 'tse-logs-'));
   const f = fixture({ outputDir, onLog: record => logs.push(record) });
   try {
-    const initial = await f.client.iniciar(eleitor);
+    const initial = await f.client.start(eleitor);
     await f.client.sessions.get(initial.sessao).task;
     await f.client.close();
     const summary = logs.find(record => record.event === 'emission.summary');
@@ -335,7 +357,7 @@ test('aprovação do provedor encerra inferência mas não substitui autenticaç
       }
     });
     try {
-      const state = await f.client.iniciar(eleitor);
+      const state = await f.client.start(eleitor);
       f.emitResponse({ url: () => 'https://untrusted.test/checkcaptcha/test', json: async () => ({ pass: true }) });
       f.emitResponse({ url: () => 'https://api.hcaptcha.com/checkcaptcha/test', json: async () => ({ pass: false }) });
       await new Promise(resolve => setImmediate(resolve));
@@ -344,10 +366,10 @@ test('aprovação do provedor encerra inferência mas não substitui autenticaç
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(signal.aborted, true);
       assert.equal(f.events.some(event => event.post), false);
-      assert.equal((await f.client.consultar(state.sessao)).status, 'autenticando');
+      assert.equal((await f.client.getSession(state.sessao)).status, 'autenticando');
       f.auth.resolve(f.authResponse);
       await f.client.sessions.get(state.sessao).task;
-      const result = await f.client.consultar(state.sessao);
+      const result = await f.client.getSession(state.sessao);
       assert.equal(result.status, authStatus === 200 ? 'concluido' : 'erro');
       assert.equal(result.solver.status, authStatus === 200 ? 'aceito' : 'interrompido');
       assert.equal(f.events.filter(event => event.post).length, authStatus === 200 ? 1 : 0);
@@ -362,7 +384,7 @@ test('aprovação do provedor encerra inferência mas não substitui autenticaç
 test('timeout de espera do login tem código próprio sem exportar a exceção', async () => {
   const logs = [];
   const f = fixture({ pending: true, onLog: record => logs.push(record) });
-  const state = await f.client.iniciar(eleitor);
+  const state = await f.client.start(eleitor);
   f.auth.reject(Object.assign(new Error('URL privada com token sensível'), { name: 'TimeoutError' }));
   await f.client.sessions.get(state.sessao).task;
   assert.equal(logs.at(-1).error_code, 'auth_wait_timeout');
@@ -376,7 +398,7 @@ test('client de produção permite o contrato de ações para canvas e preserva 
     return { status: 'manual', motivo: 'captcha_action_unsupported', rodadas: 0 };
   } });
   try {
-    const state = await f.client.iniciar(eleitor);
+    const state = await f.client.start(eleitor);
     const session = f.client.sessions.get(state.sessao);
     await session.solverTask;
     assert.equal(policy, false);
@@ -392,10 +414,10 @@ test('modo captura bloqueia o POST de auth e encerra após o desafio', async () 
     captureOnly: true, captchaMode: 'auto', emissionMode: 'browser',
     solveChallenge: async () => ({ status: 'resolvido', motivo: 'provider_pass', rodadas: 1 })
   });
-  const state = await f.client.iniciar(eleitor);
+  const state = await f.client.start(eleitor);
   assert.ok(f.events.some(event => event.blockedBrowserRequest === 'https://cad-api.tse.jus.br/eleitor-oauth/oauth/token'));
   for (let tick = 0; tick < 20; tick++) {
-    const current = await f.client.consultar(state.sessao);
+    const current = await f.client.getSession(state.sessao);
     if (current.status === 'capturado') {
       assert.equal(current.resultado, undefined);
       return;
@@ -408,7 +430,7 @@ test('modo captura bloqueia o POST de auth e encerra após o desafio', async () 
 test('CDN barrando os bundles vira bloqueio de borda explícito, sem culpar o seletor', async () => {
   const f = fixture({ renderForm: false });
   f.auth.promise.catch(() => {});
-  const state = await f.client.iniciar(eleitor);
+  const state = await f.client.start(eleitor);
   assert.equal(state.status, 'erro');
   assert.match(state.erro, /CDN dele barrou os arquivos/);
 });

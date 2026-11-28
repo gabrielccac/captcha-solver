@@ -66,7 +66,7 @@ test('duas fases em duas tentativas consomem quatro chamadas globais com round c
     if (requests === 2) f.change();
     return click;
   } });
-  assert.deepEqual(result, { status: 'manual', motivo: 'provider_rejected', rodadas: 4 });
+  assert.deepEqual(result, { status: 'manual', motivo: 'limite_de_rodadas', rodadas: 4 });
   assert.equal(requests, 4);
   assert.deepEqual(f.logs.filter(log => log.event === 'vision.started').map(log => [log.round, log.model_calls]), [[1, 1], [1, 2], [2, 3], [2, 4]]);
   for (const stage of ['capture', 'localization', 'id_selection', 'selection']) {
@@ -134,7 +134,7 @@ test('recaptura entre fases usa somente saldo global e mantém round por tentati
         return click;
       }
     });
-    assert.deepEqual(result, { status: 'manual', motivo: 'provider_rejected', rodadas: 3 });
+    assert.deepEqual(result, { status: 'manual', motivo: 'limite_de_rodadas', rodadas: 3 });
     assert.equal(requests, 3);
     assert.deepEqual(f.logs.filter(log => log.event === 'vision.started').map(log => [log.round, log.model_calls]), [[1, 1], [2, 2], [2, 3]]);
     assert.deepEqual(f.records.filter(record => record.stage === 'capture').map(record => record.fields.round), [1, 2]);
@@ -215,7 +215,7 @@ test('grid, locateAction e locatePoints legados seguem consumindo uma chamada', 
       locateSceneAction: async () => assert.fail('legacy precedence'),
       ...(mode === 'grid' ? { locateTiles: locate } : mode === 'points' ? { locatePoints: locate } : { locateAction: locate })
     });
-    assert.deepEqual(result, { status: 'manual', motivo: 'provider_rejected', rodadas: 1 });
+    assert.deepEqual(result, { status: 'manual', motivo: 'limite_de_rodadas', rodadas: 1 });
     assert.equal(calls, 1);
     assert.equal(f.logs.filter(log => log.event === 'vision.started').length, 1);
   }

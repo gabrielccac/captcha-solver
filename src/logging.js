@@ -27,8 +27,8 @@ enums.error_code.push('captcha_format_limit', 'captcha_refresh_unavailable', 'ca
 enums.solver_reason.push('captcha_format_limit', 'captcha_refresh_unavailable', 'captcha_refresh_failed');
 enums.error_code.push('captcha_action_unsupported', 'captcha_action_invalid', 'capture_geometry_changed');
 enums.solver_reason.push('captcha_action_unsupported', 'captcha_action_invalid', 'capture_geometry_changed');
-enums.error_code.push('provider_rejected', 'desafio_sem_troca');
-enums.solver_reason.push('provider_rejected', 'desafio_sem_troca');
+enums.error_code.push('provider_rejected', 'desafio_sem_troca', 'solver_abandoned', 'captcha_budget');
+enums.solver_reason.push('provider_rejected', 'desafio_sem_troca', 'captcha_budget');
 const numbers = new Set(['http', 'auth_http', 'pdf_http', 'vision_http', 'round', 'model_calls', 'bytes', 'stage_duration_ms', 'vision_total_ms', 'attempt']);
 enums.form_error = ['timeout', 'http_403', 'http_429', 'http_other', 'navigation', 'other'];
 enums.recovered_error_code = enums.error_code;

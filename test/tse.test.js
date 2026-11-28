@@ -108,14 +108,14 @@ test('cliente MCP conecta por stdio e expõe emissão sem token e consulta de se
   try {
     await client.connect(transport);
     const { tools } = await client.listTools();
-    const emitir = tools.find(tool => tool.name === 'emitir_certidao_quitacao_eleitoral');
+    const emitir = tools.find(tool => tool.name === 'start_certificate_request');
     assert.ok(emitir);
     assert.equal('tokenCaptcha' in emitir.inputSchema.properties, false);
-    assert.ok(tools.some(tool => tool.name === 'consultar_emissao'));
-    assert.ok(tools.some(tool => tool.name === 'cancelar_emissao'));
-    const result = await client.callTool({ name: 'consultar_emissao', arguments: { sessao: '00000000-0000-4000-8000-000000000000' } });
+    assert.ok(tools.some(tool => tool.name === 'get_certificate_request'));
+    assert.ok(tools.some(tool => tool.name === 'cancel_certificate_request'));
+    const result = await client.callTool({ name: 'get_certificate_request', arguments: { sessionId: '00000000-0000-4000-8000-000000000000' } });
     assert.equal(result.isError, true);
-    assert.match(result.content[0].text, /Não foi possível executar/);
+    assert.match(result.content[0].text, /Unable to perform this operation/);
   } finally {
     await client.close();
   }

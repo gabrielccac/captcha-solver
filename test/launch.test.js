@@ -7,6 +7,7 @@ import { launchSeleniumBaseBrowser } from '../src/launch.js';
 function fixture(endpoint = 'http://127.0.0.1:9222') {
   const child = new EventEmitter();
   child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
   child.stdin = new PassThrough();
   child.stdin.on('finish', () => { child.emit('exit', 0); });
   let stopped = false;
@@ -20,7 +21,7 @@ function fixture(endpoint = 'http://127.0.0.1:9222') {
       assert.equal(args[0], '-u');
       assert.equal(options.env.OPENROUTER_API_KEY, undefined);
       assert.equal(options.env.TSE_API_AUTHORIZATION, undefined);
-      assert.deepEqual(options.stdio, ['pipe', 'pipe', 'ignore']);
+      assert.deepEqual(options.stdio, ['pipe', 'pipe', 'pipe']);
       setImmediate(() => child.stdout.write(JSON.stringify({ endpoint }) + '\n'));
       return child;
     },
@@ -48,6 +49,25 @@ test('recusa endpoint remoto e encerra o launcher sem tentar conectar', async ()
   const f = fixture('http://remoto.test:9222');
   await assert.rejects(launchSeleniumBaseBrowser({ python: 'python-ficticio', spawnImpl: f.spawnImpl, connectImpl: () => assert.fail('Não deve conectar fora do loopback') }), /SeleniumBase/);
   assert.equal(f.child.stdin.writableFinished, true);
+});
+
+test('a causa da falha de launch chega na mensagem de erro', async () => {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.stdin = new PassThrough();
+  child.stdin.on('finish', () => { child.emit('exit', 1); });
+  const spawnImpl = () => {
+    setImmediate(() => {
+      child.stdout.write(JSON.stringify({ endpoint: 'http://127.0.0.1:9222' }) + '\n');
+      child.stderr.write('Traceback (most recent call last):\nException: display :99 indisponivel\n');
+    });
+    return child;
+  };
+  await assert.rejects(
+    launchSeleniumBaseBrowser({ python: 'python-ficticio', spawnImpl, connectImpl: () => { throw new Error(); } }),
+    error => error.message.includes('SeleniumBase') && error.message.includes('display :99 indisponivel')
+  );
 });
 
 test('falha de conexão é sanitizada e encerra o launcher', async () => {

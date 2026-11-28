@@ -55,29 +55,30 @@ function fixture({ pass = false, timeout = false, staleRounds = 0, captureFailur
   return { page, options, controller, verification, logs, submitted: submitted.promise, change: () => { image++; }, counts: () => ({ calls, submissions, presses, detached, responseReads }) };
 }
 
-test('pass:false explícito termina em provider_rejected sem consultar outra tela', async () => {
+test('pass:false é rodada perdida e o fluxo tenta de novo até o limite', async () => {
   const f = fixture();
   const result = await solveBrowserChallenge(f.page, f.options);
-  assert.deepEqual(result, { status: 'manual', motivo: 'provider_rejected', rodadas: 1 });
-  assert.deepEqual(f.counts(), { calls: 1, submissions: 1, presses: 1, detached: true, responseReads: 1 });
-  assert.ok(f.logs.some(log => log.event === 'captcha.verification' && log.provider_pass === false));
-  assert.deepEqual(f.logs.at(-1), { event: 'captcha.manual', phase: 'captcha', error_code: 'provider_rejected', model_calls: 1 });
+  assert.deepEqual(result, { status: 'manual', motivo: 'limite_de_rodadas', rodadas: 4 });
+  assert.deepEqual(f.counts(), { calls: 4, submissions: 4, presses: 4, detached: true, responseReads: 4 });
+  assert.equal(f.logs.filter(log => log.event === 'captcha.rejected' && log.source === 'provider').length, 4);
+  assert.deepEqual(f.logs.at(-1), { event: 'captcha.manual', phase: 'captcha', error_code: 'limite_de_rodadas', model_calls: 4 });
 });
 
 test('rejeição conserva chamadas descartadas e o orçamento compartilhado de recaptura', async () => {
   const f = fixture({ staleRounds: 1, captureFailures: 2 });
   const result = await solveBrowserChallenge(f.page, { ...f.options, captureRetryLimit: 3 });
-  assert.deepEqual(result, { status: 'manual', motivo: 'provider_rejected', rodadas: 2 });
-  assert.equal(f.counts().calls, 2);
-  assert.equal(f.counts().submissions, 1);
+  assert.deepEqual(result, { status: 'manual', motivo: 'limite_de_rodadas', rodadas: 4 });
+  assert.equal(f.counts().calls, 4);
+  assert.equal(f.counts().submissions, 3);
   assert.equal(f.logs.filter(log => log.event === 'captcha.capture_retry').length, 3);
-  assert.equal(f.logs.at(-1).model_calls, 2);
+  assert.equal(f.logs.filter(log => log.event === 'captcha.rejected' && log.source === 'provider').length, 3);
+  assert.equal(f.logs.at(-1).model_calls, 4);
 });
 
 test('rejeição na quarta chamada não reinicia nem devolve orçamento global', async () => {
   const f = fixture({ staleRounds: 3 });
   const result = await solveBrowserChallenge(f.page, f.options);
-  assert.deepEqual(result, { status: 'manual', motivo: 'provider_rejected', rodadas: 4 });
+  assert.deepEqual(result, { status: 'manual', motivo: 'limite_de_rodadas', rodadas: 4 });
   assert.equal(f.counts().calls, 4);
   assert.equal(f.counts().submissions, 1);
 });

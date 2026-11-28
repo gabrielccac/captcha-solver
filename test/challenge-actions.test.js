@@ -45,7 +45,7 @@ function fixture({ browser = 'chromium', skip = false, boxes, images, failDispat
     }
   };
   if (verification) page.waitForResponse = (predicate, options) => {
-    assert.equal(options.timeout, 15000);
+    assert.equal(options.timeout, 5000);
     assert.equal(predicate({ url: () => 'https://api.hcaptcha.com/checkcaptcha/mock' }), true);
     return verification();
   };

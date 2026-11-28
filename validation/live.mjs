@@ -3,7 +3,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
 import path from 'node:path';
 import { chromium, firefox, webkit } from 'playwright';
-import { CertidaoBrowserClient } from '../src/browser.js';
+import { CertificateBrowserClient } from '../src/browser.js';
 import { solveBrowserChallenge } from '../src/challenge.js';
 import { locateChallengePoints, locateGridTiles } from '../src/vision.js';
 import { launchSeleniumBaseBrowser } from '../src/launch.js';
@@ -45,7 +45,7 @@ async function locate(input, options, format) {
     throw new Error('Falha na inferência visual.');
   }
 }
-const client = new CertidaoBrowserClient({
+const client = new CertificateBrowserClient({
   engine,
   browserType: {
     launch: async options => {
@@ -88,14 +88,14 @@ const client = new CertidaoBrowserClient({
 let state;
 try {
   record({ etapa: 'inicio', engine, chaveConfigurada: Boolean(process.env.OPENROUTER_API_KEY), modelo: process.env.TSE_VISION_MODEL || 'meta/muse-spark-1.3-contributor' });
-  state = await client.iniciar(payload);
+  state = await client.start(payload);
   let last;
   while (true) {
     const current = JSON.stringify(state);
     if (current !== last) { record(state); last = current; }
     if (['concluido', 'erro', 'cancelado'].includes(state.status)) break;
     await setTimeout(2000);
-    state = await client.consultar(state.sessao);
+    state = await client.getSession(state.sessao);
   }
   if (state.status !== 'concluido') process.exitCode = 1;
 } catch {
@@ -105,7 +105,7 @@ try {
   await client.close();
   await Promise.allSettled(responseTasks);
   if (authToken) record({ etapa: 'correlacao_token', correspondeAoProvedor: providerTokens.has(authToken) });
-  if (state?.sessao) state = await client.consultar(state.sessao);
+  if (state?.sessao) state = await client.getSession(state.sessao);
   await writeFile(path.join(output, 'resultado.json'), JSON.stringify({ engine, modelCalls, state, events }, null, 2));
   console.log(JSON.stringify({ relatorio: path.join(output, 'resultado.json') }));
 }

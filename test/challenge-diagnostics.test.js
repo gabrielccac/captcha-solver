@@ -69,15 +69,17 @@ test('aguarda verificação do provedor antes de iniciar outra rodada visual', a
   f.page.waitForResponse = (predicate, options) => {
     assert.equal(predicate({ url: () => 'https://api.hcaptcha.com/checkcaptcha/fixture' }), true);
     assert.equal(predicate({ url: () => 'https://untrusted.test/checkcaptcha/fixture' }), false);
-    assert.equal(options.timeout, 15000);
+    assert.equal(options.timeout, 5000);
     return verification.promise;
   };
-  const solving = solveBrowserChallenge(f.page, { signal: f.controller.signal, telemetry: f.telemetry, locatePoints: async () => { calls++; return { points: [{ x: 500, y: 500 }] }; } });
+  let secondCallAfterVerdict;
+  const solving = solveBrowserChallenge(f.page, { signal: f.controller.signal, telemetry: f.telemetry, locatePoints: async () => { calls++; if (calls === 2) secondCallAfterVerdict = checked; return { points: [{ x: 500, y: 500 }] }; } });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls, 1);
   verification.resolve({ json: async () => { checked = true; return { pass: false }; } });
   await solving;
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
+  assert.equal(secondCallAfterVerdict, true);
   assert.equal(f.logs.find(record => record.event === 'captcha.verification').provider_pass, false);
 });
 

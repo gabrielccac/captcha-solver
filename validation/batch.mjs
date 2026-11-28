@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, firefox, webkit } from 'playwright';
-import { CertidaoBrowserClient } from '../src/browser.js';
+import { CertificateBrowserClient } from '../src/browser.js';
 import { eleitorSchema } from '../src/tse.js';
 import { launchSeleniumBaseBrowser } from '../src/launch.js';
 import { sanitizeLogRecord } from '../src/logging.js';
@@ -210,7 +210,7 @@ export async function runOnce(config, payload, index) {
       if (isEndpoint(response.url(), certPath) && response.request().method() === 'POST') event({ stage: 'native_pdf', http: response.status() });
     })()));
   };
-  const client = new CertidaoBrowserClient({
+  const client = new CertificateBrowserClient({
     engine: config.engine, channel: config.channel, launchMode: config.launchMode,
     emissionMode: config.emissionMode, headless: config.headless, timeout: config.timeout,
     onLog,
@@ -246,12 +246,12 @@ export async function runOnce(config, payload, index) {
   let failure = null;
   timer = setInterval(sample, 2000);
   try {
-    state = await client.iniciar(payload);
+    state = await client.start(payload);
     const deadline = performance.now() + config.timeout;
     while (!['concluido', 'erro', 'cancelado'].includes(state.status)) {
       if (performance.now() > deadline) { failure = 'harness_timeout'; break; }
       await delay(1000);
-      state = await client.consultar(state.sessao);
+      state = await client.getSession(state.sessao);
     }
   } catch { failure = 'execution_failed'; }
   finally {
@@ -261,7 +261,7 @@ export async function runOnce(config, payload, index) {
     await sampling;
     await Promise.allSettled(tasks);
     await cdp?.detach().catch(() => {});
-    if (state?.sessao) state = await client.consultar(state.sessao).catch(() => undefined);
+    if (state?.sessao) state = await client.getSession(state.sessao).catch(() => undefined);
   }
   const runEndFingerprint = await fingerprintSources();
   const sourceChangedDuringRun = JSON.stringify(runStartFingerprint) !== JSON.stringify(runEndFingerprint);

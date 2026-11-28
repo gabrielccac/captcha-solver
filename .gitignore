@@ -40,6 +40,7 @@ cloakbrowser-cache/
 # Dados pessoais de eleitores
 certidoes/
 eleitor*.json
+voter*.json
 eleitores/
 downloaded_files/
 *.pdf

@@ -8,13 +8,12 @@ import { locateChallengeAction, locateChallengePoints } from './vision.js';
 import { createEmissionLog } from './logging.js';
 import { createChallengeRecorder } from './diagnostics.js';
 import { join } from 'node:path';
-import { writeFileSync } from 'node:fs';
 
 const appUrl = 'https://www.tse.jus.br/servicos-eleitorais/autoatendimento-eleitoral#/certidoes-eleitor/certidao-quitacao-eleitoral';
 const authPath = '/eleitor-oauth/oauth/token';
 const certUrl = 'https://cad-api.tse.jus.br/eleitor-servico/services/eleitoral/v3/eleitores/certidao-quitacao-eleitoral';
 
-export class CertidaoBrowserClient {
+export class CertificateBrowserClient {
   constructor({ browserType, engine = process.env.TSE_BROWSER_ENGINE || 'chromium', channel = process.env.TSE_BROWSER_CHANNEL || 'chrome', launchMode = process.env.TSE_BROWSER_LAUNCH || (engine === 'chromium' && channel === 'chrome' ? 'seleniumbase-cdp' : 'playwright'), emissionMode = process.env.TSE_EMISSION_MODE || 'browser', headless = process.env.TSE_HEADLESS === '1', outputDir, diagnosticDir, captureOnly = process.env.TSE_CAPTURE === '1', timeout = 240000, captchaMode = process.env.TSE_CAPTCHA_MODE || (process.env.OPENROUTER_API_KEY ? 'auto' : 'manual'), solveChallenge = solveBrowserChallenge, onLog } = {}) {
     if (!['chromium', 'firefox', 'webkit'].includes(engine)) throw new Error('TSE_BROWSER_ENGINE deve ser chromium, firefox ou webkit.');
     if (!['chrome', 'msedge', 'chromium'].includes(channel)) throw new Error('TSE_BROWSER_CHANNEL deve ser chrome, msedge ou chromium.');
@@ -46,8 +45,10 @@ export class CertidaoBrowserClient {
     this.sessions = new Map();
   }
 
-  async iniciar(input) {
+  async start(input) {
     const eleitor = eleitorSchema.parse(input);
+    const closing = [...this.sessions.values()].filter(session => session.browser && session.task && ['concluido', 'erro', 'cancelado'].includes(session.status));
+    if (closing.length) await Promise.all(closing.map(session => session.task));
     if ([...this.sessions.values()].some(session => session.browser || session.status === 'iniciando')) {
       throw new Error('Já há uma emissão em andamento. Conclua ou cancele a sessão antes de iniciar outra.');
     }
@@ -61,7 +62,7 @@ export class CertidaoBrowserClient {
       if (this.diagnosticDir) session.recorder = await createChallengeRecorder(join(this.diagnosticDir, sessao));
       session.browser = await this.browserType.launch({
         ...(this.engine !== 'chromium' || this.channel === 'chromium' ? {} : { channel: this.channel }),
-        ...(this.engine === 'chromium' ? { args: CHROME_BACKGROUND_ARGS } : {}),
+        ...(this.engine === 'chromium' && process.env.TSE_CHROME_FLAGS === '1' ? { args: CHROME_BACKGROUND_ARGS } : {}),
         headless: this.headless
       });
       session.log.event('browser.ready', { phase: 'launch' });
@@ -74,7 +75,6 @@ export class CertidaoBrowserClient {
         if (!url.hostname.endsWith('.hcaptcha.com') || !url.pathname.includes('/checkcaptcha/')) return;
         const task = (async () => {
           const body = await response.json();
-          if (typeof body?.generated_pass_UUID === 'string') session.providerTokens.push({ at: Date.now(), length: body.generated_pass_UUID.length, head: body.generated_pass_UUID.slice(0, 16), tail: body.generated_pass_UUID.slice(-8) });
           if (typeof body?.pass === 'boolean') session.log.event('captcha.provider', { provider_pass: body.pass, provider_token_present: Boolean(body.generated_pass_UUID) });
           if (typeof body?.pass === 'boolean') {
             try { await session.recorder?.record('provider', { provider_pass: body.pass, provider_token_present: Boolean(body.generated_pass_UUID) }); }
@@ -84,11 +84,6 @@ export class CertidaoBrowserClient {
         })().catch(() => {});
         session.responseTasks.push(task);
       });
-      // Um token do hCaptcha só vale uma vez. Se a página o enviar duas vezes
-      // (submit duplicado, retry do front), a segunda tentativa recebe
-      // "Captcha invalido" mesmo com o provedor tendo aprovado o desafio.
-      session.captchaPosts = [];
-      session.providerTokens = [];
       // O auto-atendimento é uma SPA: se o CDN dos bundles barrar o IP, a página
       // chega com HTTP 200 e o formulário nunca aparece. Sem contar essas falhas,
       // o fluxo morre num timeout de preenchimento e culpa o seletor.
@@ -101,11 +96,6 @@ export class CertidaoBrowserClient {
         if (response.status?.() !== 403) return;
         const url = response.url?.() || '';
         if (/\.(?:js|css|woff2?)(?:\?|$)/i.test(url)) session.assetFailures++;
-      });
-      page.on?.('request', request => {
-        if (request.method?.() !== 'POST') return;
-        const body = request.postData?.() || '';
-        if (body.includes('token_captcha')) session.captchaPosts.push({ url: request.url(), at: Date.now() });
       });
       page.setDefaultTimeout(30000);
       session.phase = 'form';
@@ -176,6 +166,12 @@ export class CertidaoBrowserClient {
         await page.route(certUrl, route => route.abort('blockedbyclient'));
       }
       session.status = 'autenticando';
+      // Quando o solver admite que não resolveu, o TSE não vai receber POST
+      // nenhum: esperar o timeout inteiro da autenticação custava até 170 s para
+      // chegar à mesma falha. Uma carência curta ainda cobre o POST que pode
+      // estar em voo, e depois a emissão termina.
+      let abandon;
+      const solverGiveUp = new Promise(resolve => { abandon = resolve; });
       if (this.captureOnly) {
         await page.route(`https://cad-api.tse.jus.br${authPath}`, route => route.abort('blockedbyclient'));
       } else {
@@ -183,7 +179,8 @@ export class CertidaoBrowserClient {
           const url = new URL(response.url());
           return url.origin === 'https://cad-api.tse.jus.br' && url.pathname === authPath && response.request().method() === 'POST';
         }, { timeout: this.timeout });
-        session.task = this.concluir(session, context, authResponse, eleitor, certificateResponse);
+        authResponse.catch(() => {});
+        session.task = this.complete(session, context, authResponse, eleitor, certificateResponse, solverGiveUp);
       }
       await page.getByRole('button', { name: 'Entrar', exact: true }).click();
       session.log.event('form.submitted', { phase: 'form' });
@@ -196,6 +193,12 @@ export class CertidaoBrowserClient {
         // benchmark offline é o mais estável entre modelos.
         const solver = process.env.TSE_SOLVER || 'points';
         if (!['scene', 'action', 'points'].includes(solver)) throw new Error('TSE_SOLVER deve ser scene, action ou points.');
+        const armGiveUp = () => {
+          const parsed = Number(process.env.TSE_SOLVER_GRACE_MS ?? 5000);
+          const grace = Number.isFinite(parsed) && parsed >= 0 ? parsed : 5000;
+          const timer = setTimeout(() => abandon?.('abandoned'), grace);
+          timer.unref?.();
+        };
         session.solverTask = this.solveChallenge(page, {
           gridOnly: false,
           signal: session.controller.signal,
@@ -209,9 +212,11 @@ export class CertidaoBrowserClient {
         }).then(result => {
           session.solver = result;
           if (session.status === 'resolvendo_captcha') session.status = 'autenticando';
+          if (result?.status !== 'aceito') armGiveUp();
         }).catch(() => {
           session.solver = { status: 'manual', motivo: 'solver_indisponivel' };
           if (session.status === 'resolvendo_captcha') session.status = 'autenticando';
+          armGiveUp();
         });
       }
       if (this.captureOnly) {
@@ -221,7 +226,7 @@ export class CertidaoBrowserClient {
           session.status = 'capturado';
         })();
       }
-      return this.consultar(sessao);
+      return this.getSession(sessao);
     } catch (error) {
       const diagnosticCode = ['diagnostic_write_failed', 'diagnostic_limit'].includes(error?.code) ? error.code : undefined;
       const failureCode = ['target_forbidden', 'form_http_error'].includes(error?.code) ? error.code : diagnosticCode || 'startup_failed';
@@ -245,32 +250,27 @@ export class CertidaoBrowserClient {
       session.browser = undefined;
       session.page = undefined;
       session.log.finish('error');
-      return this.consultar(sessao);
+      return this.getSession(sessao);
     }
   }
 
-  async concluir(session, context, authResponse, eleitor, certificateResponse) {
+  async complete(session, context, authResponse, eleitor, certificateResponse, solverGiveUp) {
     let authenticated = false;
     try {
-      const response = await authResponse;
+      const verdict = await (solverGiveUp ? Promise.race([authResponse, solverGiveUp]) : authResponse);
       if (session.status === 'cancelado') return;
+      if (verdict === 'abandoned') {
+        session.status = 'erro';
+        session.erro = 'O CAPTCHA não foi resolvido, então a autenticação não chegou a ser tentada.';
+        session.log.event('emission.failed', { phase: 'auth', error_code: 'solver_abandoned', outcome: 'error' });
+        return;
+      }
+      const response = verdict;
       session.log.event('auth.completed', { phase: 'auth', auth_http: response.status() });
       if (!response.ok()) {
         const requestBody = response.request().postData?.();
         const contentType = response.headers?.()['content-type'] || '';
         const text = await response.text?.().catch(() => '') || '';
-        // O corpo do 401 é a única fonte que diz POR QUE o token foi recusado.
-        // Sem ele, "auth_rejected" com diagnóstico captcha não distingue token
-        // inválido de token expirado, de site key errada ou de validação extra.
-        if (this.diagnosticDir) {
-          try {
-            const params = requestBody ? Object.fromEntries(new URLSearchParams(requestBody)) : {};
-            const resumo = Object.fromEntries(Object.entries(params).map(([key, value]) =>
-              [key, /token|captcha/i.test(key) ? { length: String(value).length, head: String(value).slice(0, 16), tail: String(value).slice(-8) } : value]));
-            writeFileSync(join(this.diagnosticDir, `auth-${Date.now()}-${response.status()}.json`),
-              JSON.stringify({ status: response.status(), text: text.slice(0, 800), request: resumo, captcha_posts: session.captchaPosts, provider_tokens: session.providerTokens }, null, 2));
-          } catch {}
-        }
         let motivo = 'nao_classificado';
         let codigo;
         const indicadores = [];
@@ -382,7 +382,7 @@ export class CertidaoBrowserClient {
     }
   }
 
-  async consultar(sessao) {
+  async getSession(sessao) {
     const session = this.sessions.get(sessao);
     if (!session) throw new Error('Sessão desconhecida ou expirada.');
     let status = session.status;
@@ -405,7 +405,7 @@ export class CertidaoBrowserClient {
     };
   }
 
-  async cancelar(sessao) {
+  async cancel(sessao) {
     const session = this.sessions.get(sessao);
     if (!session) throw new Error('Sessão desconhecida ou expirada.');
     if (session.browser && ['iniciando', 'autenticando', 'resolvendo_captcha', 'emitindo', 'capturado'].includes(session.status)) {
@@ -414,10 +414,10 @@ export class CertidaoBrowserClient {
       await session.browser.close().catch(() => {});
     }
     await session.task;
-    return this.consultar(sessao);
+    return this.getSession(sessao);
   }
 
   async close() {
-    await Promise.all([...this.sessions.keys()].map(sessao => this.cancelar(sessao)));
+    await Promise.all([...this.sessions.keys()].map(sessao => this.cancel(sessao)));
   }
 }

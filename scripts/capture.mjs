@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 // material para o benchmark offline. Sem isso, cada episódio custaria uma
 // tentativa de login no TSE e o IP entraria em bloqueio de borda.
 process.env.TSE_CAPTURE = '1';
-const { CertidaoBrowserClient } = await import('../src/browser.js');
+const { CertificateBrowserClient } = await import('../src/browser.js');
 
 const payloadPath = process.env.TSE_PAYLOAD || 'C:/Users/Gabriel/.capy/work/tse-payload.json';
 const diagRoot = process.env.TSE_DIAG_ROOT || 'C:/Users/Gabriel/.capy/work/tse-diag/capture';
@@ -15,13 +15,13 @@ const diagnosticDir = `${diagRoot}/${runId}-${solver}`;
 const eleitor = JSON.parse(readFileSync(payloadPath, 'utf8'));
 const started = Date.now();
 
-const client = new CertidaoBrowserClient({ diagnosticDir });
+const client = new CertificateBrowserClient({ diagnosticDir });
 let final;
 try {
-  const state = await client.iniciar(eleitor);
+  const state = await client.start(eleitor);
   const deadline = Date.now() + 240000;
   for (;;) {
-    final = await client.consultar(state.sessao);
+    final = await client.getSession(state.sessao);
     if (['capturado', 'erro', 'cancelado'].includes(final.status)) break;
     if (Date.now() > deadline) { final = { ...final, status: 'timeout_local' }; break; }
     await new Promise(resolve => setTimeout(resolve, 500));

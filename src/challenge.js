@@ -3,9 +3,25 @@ import { mapPointsToViewport } from './coordinates.js';
 import { locateSceneAction as defaultLocateSceneAction, locateGridTiles } from './vision.js';
 import { captureGridChallenge } from './grid.js';
 import { performance } from 'node:perf_hooks';
+import sharp from 'sharp';
 import { validateChallengeAction, mapChallengeAction, snapshotChallengeBox, sameChallengeBox, dragPointer } from './pointer.js';
 
 const digest = image => createHash('sha256').update(image).digest('hex');
+// O canvas do desafio nasce vazio e só depois recebe a imagem. Capturar nesse
+// intervalo manda um quadro em branco ao modelo, que responde no chute e queima
+// uma rodada: no container isso aconteceu na primeira captura de toda emissão.
+const blankChallenge = async image => {
+  try {
+    const { data, info } = await sharp(image).resize({ width: 128 }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    let white = 0;
+    for (let index = 0; index < data.length; index += info.channels) {
+      if ((data[index] + data[index + 1] + data[index + 2]) / 3 >= 245) white++;
+    }
+    return white / (info.width * info.height) > 0.5;
+  } catch {
+    return false;
+  }
+};
 const failure = code => Object.assign(new Error(code), { code });
 
 const selectedGridStates = frame => frame.locator('.task-grid .task').evaluateAll(nodes => nodes.map(node => {
@@ -35,6 +51,12 @@ export async function solveBrowserChallenge(page, {
   let cdp;
   let modelCalls = 0;
   let rounds = 0;
+  // Orçamento de tempo da etapa do desafio. Nas execuções que autenticaram, o
+  // captcha inteiro coube em 8 a 16 s; as que falharam gastaram 60 a 160 s
+  // repetindo rodadas. 30 s deixa o dobro da margem do pior sucesso e corta o
+  // pior caso pela metade.
+  const budgetMs = Number(process.env.TSE_CAPTCHA_BUDGET_MS ?? 30000);
+  const challengeStarted = performance.now();
   let previousSubmitted;
   let visionMs = 0;
   let operation = 'discover';
@@ -127,6 +149,10 @@ export async function solveBrowserChallenge(page, {
         }
         continue;
       }
+      if (Number.isFinite(budgetMs) && budgetMs > 0 && performance.now() - challengeStarted > budgetMs) {
+        telemetry?.event('captcha.manual', { phase: 'captcha', error_code: 'captcha_budget', model_calls: modelCalls });
+        return { status: 'manual', motivo: 'captcha_budget', rodadas: modelCalls };
+      }
       operation = 'capture';
       let grid;
       let image;
@@ -135,6 +161,10 @@ export async function solveBrowserChallenge(page, {
         if (format !== 'grade3x3' && (!locatePoints || typeof target.boundingBox === 'function')) captureBox = snapshotChallengeBox(await target.boundingBox());
         grid = format === 'grade3x3' ? await captureGridChallenge(frame) : undefined;
         image = grid?.image || await target.screenshot({ type: 'png', scale: 'css', timeout: 10000 });
+        for (let attempt = 1; !grid && attempt <= 3 && !signal?.aborted && await blankChallenge(image); attempt++) {
+          await page.waitForTimeout(200 * attempt);
+          image = await target.screenshot({ type: 'png', scale: 'css', timeout: 10000 });
+        }
         if (captureBox && !sameChallengeBox(captureBox, await target.boundingBox())) throw failure('capture_geometry_changed');
       } catch (error) {
         const code = transientCapture.has(error.code) || error.code === 'capture_browser_closed' ? error.code : error.name === 'TimeoutError' ? 'capture_screenshot_timeout' : 'capture_other';
@@ -333,9 +363,29 @@ export async function solveBrowserChallenge(page, {
         else await record('post_click', { round: rounds, format, clicks: clicked, ...(selectedStates?.length === 9 ? { selected_states: selectedStates } : {}) }, { after: selectedImage });
       }
       if (signal?.aborted) return { status: 'interrompido', rodadas: modelCalls };
+      // O iframe do hCaptcha traz um .error-text no DOM desde o início. Testar
+      // presença (e até visibilidade, que o widget deixa passar) declarava erro
+      // 29 ms depois do clique, antes de qualquer veredito do provedor: cada
+      // rodada era abandonada sem esperar, o token era enviado sem validação e
+      // o TSE respondia 401. Só conta erro que apareceu depois do clique.
+      const errorText = () => Promise.resolve()
+        .then(() => frame.evaluate(() => {
+          const node = document.querySelector('.error-text');
+          if (!node) return '';
+          const visible = typeof node.checkVisibility === 'function'
+            ? node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+            : Boolean(node.getClientRects().length);
+          return visible ? (node.textContent || '').trim() : '';
+        }))
+        .catch(() => '');
+      const errorBefore = await errorText();
+      // O veredito do provedor chega em 0,3 a 5 s, quando chega; quando o desafio
+      // já foi trocado ele não chega nunca. Esperar 15 s custava ~10 s mortos por
+      // rodada.
+      const verdictMs = Number(process.env.TSE_VERDICT_MS ?? 5000);
       const verification = page.waitForResponse?.(response => {
         try { const url = new URL(response.url()); return url.hostname.endsWith('.hcaptcha.com') && url.pathname.includes('/checkcaptcha/'); } catch { return false; }
-      }, { timeout: 15000 }).then(response => response.json()).catch(() => undefined);
+      }, { timeout: Number.isFinite(verdictMs) && verdictMs > 0 ? verdictMs : 5000 }).then(response => response.json()).catch(() => undefined);
       await submit.click({ timeout: 5000 });
       telemetry?.event('captcha.submitted', { phase: 'captcha', round: rounds });
       previousSubmitted = selectedFingerprint;
@@ -349,10 +399,8 @@ export async function solveBrowserChallenge(page, {
           // da rodada seguinte, que é justamente o que precisa começar rápido.
           const change = (async () => {
             for (let waited = 0; waited < 8000 && !signal?.aborted; waited += 150) {
-              const state = await Promise.resolve()
-                .then(() => frame.evaluate(() => Boolean(document.querySelector('.error-text'))))
-                .catch(() => false);
-              if (state) return { changed: true };
+              const state = await errorText();
+              if (state && state !== errorBefore) return { changed: true };
               await page.waitForTimeout(150);
             }
             return { changed: false };
@@ -368,9 +416,18 @@ export async function solveBrowserChallenge(page, {
           })]) : await Promise.race([verification, changeVerdict]);
           if (typeof checked?.pass === 'boolean') telemetry?.event('captcha.verification', { round: rounds, provider_pass: checked.pass });
           else if (!signal?.aborted) telemetry?.event('captcha.verification_timeout', { round: rounds });
+          // Recusa do provedor custa a rodada, não a sessão: o fluxo que autenticou
+          // em 24/11 nunca leu esse veredito, apenas tentou de novo. Encerrar na
+          // primeira recusa desperdiçava as tentativas 2, 3 e 4, que são as que
+          // mais acertam.
           if (checked?.pass === false && !signal?.aborted) {
-            telemetry?.event('captcha.manual', { phase: 'captcha', error_code: 'provider_rejected', model_calls: modelCalls });
-            return { status: 'manual', motivo: 'provider_rejected', rodadas: modelCalls };
+            telemetry?.event('captcha.rejected', { phase: 'captcha', source: 'provider', round: rounds });
+            previousSubmitted = undefined;
+            if (rounds >= maxRounds) {
+              telemetry?.event('captcha.manual', { phase: 'captcha', error_code: 'limite_de_rodadas', model_calls: modelCalls });
+              return { status: 'manual', motivo: 'limite_de_rodadas', rodadas: modelCalls };
+            }
+            continue;
           }
         } finally {
           if (abortVerification) signal.removeEventListener('abort', abortVerification);
@@ -380,10 +437,8 @@ export async function solveBrowserChallenge(page, {
       // qualquer veredito do provedor, e às vezes troca só a imagem, mantendo
       // o mesmo formato e a mesma geometria. Sem ler esse texto, a rodada
       // seguinte podia agir sobre um desafio que já tinha sido substituído.
-      const retryText = await Promise.resolve()
-        .then(() => frame.locator('.error-text').first().isVisible())
-        .catch(() => false);
-      if (!signal?.aborted && retryText) {
+      const retryText = await errorText();
+      if (!signal?.aborted && retryText && retryText !== errorBefore) {
         telemetry?.event('captcha.rejected', { phase: 'captcha', source: 'error_text', round: rounds });
         rounds++;
         if (rounds >= maxRounds) {

@@ -2,45 +2,41 @@ import './env.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { eleitorSchema } from './tse.js';
-import { CertidaoBrowserClient } from './browser.js';
+import { CertificateService, voterSchema } from './certificate-api.js';
 
-const client = new CertidaoBrowserClient();
-const server = new McpServer({ name: 'tse-certidao', version: '0.2.0' });
-const sessaoSchema = z.object({ sessao: z.string().uuid() });
-
-function result(value) {
-  return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, ...(value.status === 'erro' ? { isError: true } : {}) };
-}
+const client = new CertificateService();
+const server = new McpServer({ name: 'tse-certificate', version: '0.3.0' });
+const sessionSchema = z.object({ sessionId: z.string().uuid() }).strict();
 
 function handler(action) {
   return async input => {
     try {
-      return result(await action(input));
+      const value = await action(input);
+      return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, ...(value.status === 'failed' ? { isError: true } : {}) };
     } catch {
-      return { isError: true, content: [{ type: 'text', text: 'Não foi possível executar a operação. Verifique os argumentos e se já existe uma emissão ativa.' }] };
+      return { isError: true, content: [{ type: 'text', text: 'Unable to perform this operation. Check the input and session state.' }] };
     }
   };
 }
 
-server.registerTool('emitir_certidao_quitacao_eleitoral', {
-  title: 'Emitir certidão de quitação eleitoral',
-  description: 'Recebe somente os dados do eleitor e abre o formulário oficial no navegador local configurado; o padrão usa Chrome via SeleniumBase/CDP. Com OPENROUTER_API_KEY configurada, o solver visual tenta resolver desafios por pontos ou grade 3x3; sem chave ou em caso de falha, aguarda a pessoa na janela aberta. Após autenticação, salva o PDF emitido pela página ou via HTTP na mesma sessão, conforme TSE_EMISSION_MODE. Retorna sessão: consulte consultar_emissao até concluir. Use somente com autorização do titular. O solver envia apenas imagens do desafio ao OpenRouter; a seleção do modelo não garante aceitação pelo TSE.',
-  inputSchema: eleitorSchema,
+server.registerTool('start_certificate_request', {
+  title: 'Request an electoral clearance certificate',
+  description: 'Start a local browser session for an authorized voter. Poll get_certificate_request for the document path.',
+  inputSchema: voterSchema,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
-}, handler(input => client.iniciar(input)));
+}, handler(input => client.start(input)));
 
-server.registerTool('consultar_emissao', {
-  description: 'Consulta uma emissão em andamento sem reenviar os dados ou repetir a autenticação. Se houver CAPTCHA, peça à pessoa para resolvê-lo no navegador. Aguarde ao menos dois segundos entre consultas. O resultado contém o caminho do PDF no servidor.',
-  inputSchema: sessaoSchema,
+server.registerTool('get_certificate_request', {
+  description: 'Read session status without resubmitting. A completed session includes the PDF path on the server.',
+  inputSchema: sessionSchema,
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
-}, handler(({ sessao }) => client.consultar(sessao)));
+}, handler(({ sessionId }) => client.getSession(sessionId)));
 
-server.registerTool('cancelar_emissao', {
-  description: 'Cancela a espera e fecha a janela da emissão informada. Não apaga PDFs já salvos.',
-  inputSchema: sessaoSchema,
+server.registerTool('cancel_certificate_request', {
+  description: 'Stop waiting and close the browser. Existing PDFs are not deleted.',
+  inputSchema: sessionSchema,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
-}, handler(({ sessao }) => client.cancelar(sessao)));
+}, handler(({ sessionId }) => client.cancel(sessionId)));
 
 server.server.onclose = () => { void client.close(); };
 for (const signal of ['SIGINT', 'SIGTERM']) {
