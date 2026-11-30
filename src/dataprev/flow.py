@@ -164,6 +164,8 @@ def main():
     registrar("inicio", documento=args.document, saida=str(out), tentativas=args.retry + 1)
     tentativas = []
     total = args.retry + 1
+    inicio_execucao = time.monotonic()
+    soma_ms = 0
     for numero in range(1, total + 1):
         receipt = {"document": args.document, "success": False, "documents": {}, "errors": []}
         auth_receipt = {}
@@ -172,11 +174,16 @@ def main():
         codigo = receipt.get("code") or (receipt.get("errors") or [{}])[0].get("code")
         tentativas.append({"tentativa": numero, "code": codigo,
                            "total_ms": receipt.get("total_ms")})
+        soma_ms += receipt.get("total_ms") or 0
         receipt["attempts"] = tentativas
         if receipt["success"] or codigo not in TRANSIENT_CODES or numero == total:
             break
         registrar("nova_tentativa", motivo=codigo, aguardando_s=args.retry_wait)
         time.sleep(args.retry_wait)
+    # `_tentativa` grava o tempo da tentativa; o recibo final precisa do tempo do que
+    # foi executado de fato, não só da última tentativa, e da parede com as esperas.
+    receipt["total_ms"] = soma_ms
+    receipt["run_ms"] = round((time.monotonic() - inicio_execucao) * 1000)
 
     documento_erro = (receipt.get("errors") or [{}])[0].get("code")
     registrar("fim", success=receipt["success"], code=receipt.get("code") or documento_erro,

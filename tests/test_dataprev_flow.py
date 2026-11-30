@@ -112,6 +112,25 @@ def test_retry_insiste_quando_a_falha_e_passageira(monkeypatch, tmp_path, capsys
     assert [tentativa["code"] for tentativa in final["attempts"]] == ["token_not_captured", None]
 
 
+def test_o_recibo_soma_o_tempo_das_tentativas(monkeypatch, tmp_path, capsys):
+    chamadas = []
+
+    def tentativa(args, cpf, password, api_key, out, receipt, auth_receipt, registrar):
+        chamadas.append(1)
+        if len(chamadas) < 3:
+            receipt.update(code="token_not_captured", total_ms=40000)
+            return
+        receipt.update(success=True, total_ms=25000,
+                       documents={"comprovante": {"file": "comprovante.pdf"}})
+
+    monkeypatch.setattr(dataprev_flow, "_tentativa", tentativa)
+    code, final, _ = run_flow(monkeypatch, tmp_path, extra=("--retry", "2", "--retry-wait", "0"))
+    assert code == 0
+    assert [t["total_ms"] for t in final["attempts"]] == [40000, 40000, 25000]
+    assert final["total_ms"] == 105000
+    assert isinstance(final["run_ms"], int) and final["run_ms"] >= 0
+
+
 def test_retry_nao_insiste_em_erro_de_credencial(monkeypatch, tmp_path, capsys):
     chamadas = []
 
