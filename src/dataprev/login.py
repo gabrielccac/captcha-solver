@@ -292,7 +292,7 @@ def browser_leg(cpf, password, api_key, receipt, phase, cdp_url="", headless=Fal
             raise AuthError("login_page_unrecognized")
         masked = f"{cpf[:3]}.{cpf[3:6]}.{cpf[6:9]}-{cpf[9:]}"
         phase("cpf")
-        submit_cpf(page, masked)
+        submit_cpf(page, masked, short_pauses=True)
         phase("captcha")
         with TemporaryDirectory(prefix="dataprev-captcha-") as images:
             deadline = time.monotonic() + CAPTCHA_MODAL_SECONDS
@@ -307,7 +307,7 @@ def browser_leg(cpf, password, api_key, receipt, phase, cdp_url="", headless=Fal
             solve_captcha(page, images, receipt, api_key)
         phase("password")
         watch = callback_watch(page)
-        submit_password(page, password, APPLICATION_HOST)
+        submit_password(page, password, APPLICATION_HOST, short_pauses=True)
 
         try:
             authorize = page.get_by_role("button", name="Autorizar", exact=True)
