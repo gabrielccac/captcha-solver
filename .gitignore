@@ -15,3 +15,9 @@ tse/certidoes/
 tse/*.pdf
 tse/*.har
 tse/*.tmp.mjs
+
+# Saídas de execução real: documento, capturas e perfil nunca são versionados
+out/
+capturas/
+certidoes/
+*.pdf

@@ -208,6 +208,18 @@ the credit-window statuses and returned records against the known baseline.
 
 O teste isolado de login nativo com CDP está em [experiments/android_cdp](experiments/android_cdp/README.md). Ele não altera o fluxo padrão e interrompe diante de captcha visual ou verificação em duas etapas.
 
+## Validação real e conhecimento
+
+Testes contra os portais de verdade vivem em [`validation/`](validation/README.md): os
+scripts que medem (captura de desafios, replay por configuração de modelo, coletor de
+métricas) e os resultados agregados, sem dado pessoal. É o que sustenta as afirmações de
+desempenho — nunca o documento entregue, o CPF ou o `.env`.
+
+O que aprendemos rodando isso fica em [`knowledge/`](knowledge/README.md): um arquivo por
+achado, com data, confiança da evidência e o número que o apoia, mais o benchmark por
+automação. Achados de ambiente entram lá mesmo quando são só pista, porque saber que
+"falhou no Azure e passou na AWS" evita uma tarde de depuração no lugar errado.
+
 ## API e MCP remoto
 
 O serviço `inss-hosted` separa credenciamento enfileirado, sessão e consultas HTTP.
