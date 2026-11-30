@@ -226,6 +226,14 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(result["pdf"], PDF)
         self.assertIs(result["familia_cadastrada"], False)
 
+    def test_profile_is_read_once_per_session(self):
+        built = client({f"/pessoa/{CPF}/tipos-perfil": FakeResponse(200, profile_body()),
+                        f"/suporte/configuracao/token": FakeResponse(200, int(CPF))})
+        built.check()
+        built.profile(CPF)
+        pedidos = [pedido["path"] for pedido in built.session.requests]
+        self.assertEqual(pedidos.count(f"/pessoa/{CPF}/tipos-perfil"), 1)
+
     def test_missing_export_is_a_document_error_not_a_login_error(self):
         built = client({
             f"/pessoa/{CPF}/tipos-perfil": FakeResponse(200, profile_body()),

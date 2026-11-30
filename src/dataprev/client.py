@@ -138,6 +138,7 @@ class DataprevClient:
     def __init__(self, token: str = "", *, session=None, base: str = BASE,
                  timeout=TIMEOUT, cnas_version: str = CNAS_VERSION, min_interval: float = MIN_INTERVAL):
         self.min_interval = min_interval
+        self._profiles = {}
         self._last_call = 0.0
         self.base = base.rstrip("/")
         self.timeout = timeout
@@ -265,13 +266,21 @@ class DataprevClient:
         return value
 
     def profile(self, cpf: str) -> dict:
-        """Perfil do CPF que traz ``numeroFamiliar`` e ``identificador`` para os PDFs."""
+        """Perfil do CPF que traz ``numeroFamiliar`` e ``identificador`` para os PDFs.
+
+        Lido uma vez por sessão: ``check()`` e o download do comprovante pedem o mesmo
+        perfil, e cada leitura custa ritmo mais uma ida ao serviço.
+        """
+        chave = _digits(cpf)
+        if chave in self._profiles:
+            return self._profiles[chave]
         own = [item for item in self.profiles(cpf)
-               if _digits(item.get("cpf")) == _digits(cpf) and _size(item.get("numeroFamiliar"))]
+               if _digits(item.get("cpf")) == chave and _size(item.get("numeroFamiliar"))]
         if not own:
             raise ServiceError("profile_not_found")
         if len(own) > 1:
             raise ServiceError("profile_ambiguous")
+        self._profiles[chave] = own[0]
         return own[0]
 
     def check(self) -> dict:
