@@ -56,7 +56,10 @@ export async function solveBrowserChallenge(page, {
   // repetindo rodadas. 30 s deixa o dobro da margem do pior sucesso e corta o
   // pior caso pela metade.
   const budgetMs = Number(process.env.TSE_CAPTCHA_BUDGET_MS ?? 30000);
-  const challengeStarted = performance.now();
+  // O relógio começa quando o primeiro desafio aparece, não quando o solver é
+  // chamado: entre um e outro o carregamento da página pode consumir 30 s, e
+  // medir desde o início cortava rodadas boas antes da primeira tentativa.
+  let challengeStarted;
   let previousSubmitted;
   let visionMs = 0;
   let operation = 'discover';
@@ -149,6 +152,7 @@ export async function solveBrowserChallenge(page, {
         }
         continue;
       }
+      challengeStarted ??= performance.now();
       if (Number.isFinite(budgetMs) && budgetMs > 0 && performance.now() - challengeStarted > budgetMs) {
         telemetry?.event('captcha.manual', { phase: 'captcha', error_code: 'captcha_budget', model_calls: modelCalls });
         return { status: 'manual', motivo: 'captcha_budget', rodadas: modelCalls };
@@ -346,7 +350,12 @@ export async function solveBrowserChallenge(page, {
         await record?.('post_click', { round: rounds, format, clicks: [...clicked] });
       }
       if (signal?.aborted) return { status: 'interrompido', rodadas: modelCalls };
-      await page.waitForTimeout(150);
+      // A versão que autenticava esperava 500 ms entre o último clique e o envio;
+      // a reescrita reduziu para 150 ms. Um envio apressado dá ao hCaptcha uma
+      // sequência de ponteiro truncada, e é o tipo de coisa que muda o veredito
+      // do provedor sem mudar nada do nosso lado visível.
+      const submitDelay = Number(process.env.TSE_SUBMIT_DELAY_MS ?? 500);
+      await page.waitForTimeout(Number.isFinite(submitDelay) && submitDelay >= 0 ? submitDelay : 500);
       operation = 'submit';
       const submit = frame.locator('.button-submit[role="button"]');
       const label = await submit.getAttribute('aria-label');

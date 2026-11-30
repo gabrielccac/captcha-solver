@@ -22,7 +22,10 @@ try:
         # 1920x1080 e o alvo é um serviço brasileiro. --enable-unsafe-swiftshader
         # devolve WebGL por software: sem GPU no container, o Chrome 137+ desliga
         # WebGL, e um navegador sem WebGL é pontuado como automação.
-        browser_args = ['--window-size=1920,1080', '--lang=pt-BR', '--enable-unsafe-swiftshader'] + browser_args
+        # Estes três existem para o container (tela do Xvfb, locale, WebGL por
+        # software). Ficam desligáveis para o A/B isolar o que muda o veredito.
+        if os.environ.get('TSE_LAUNCH_ARGS') != '0':
+            browser_args = ['--window-size=1920,1080', '--lang=pt-BR', '--enable-unsafe-swiftshader'] + browser_args
         driver = sb_cdp.Chrome(headless=False, browser_args=browser_args)
     print(json.dumps({'endpoint': driver.get_endpoint_url()}), flush=True)
     sys.stdin.readline()
