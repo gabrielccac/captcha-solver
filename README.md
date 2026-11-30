@@ -1,9 +1,18 @@
-# Captcha solver and Meu INSS workflow
+# Integrações de serviços públicos
 
-`src/captcha/` contains the reusable Chrome/Xvfb browser and 3×3 hCaptcha image
-solver. `src/inss/` handles the GOV.BR login steps and the Meu INSS customer
-information and credit requests. `src/comprasnet/` validates the same GOV.BR
-login on Comprasnet. `runner.py` keeps the existing INSS command.
+Automações que falam com serviços do governo brasileiro, cada uma com sua própria
+execução e seu próprio contêiner, compartilhando o núcleo de login e captcha.
+
+| automação | caminho | runtime | o que faz |
+|---|---|---|---|
+| Meu INSS | `src/inss/` | Python | login GOV.BR, informações do segurado e pedidos de crédito |
+| CadÚnico (Dataprev) | `src/dataprev/` | Python | credenciamento no gateway e download do comprovante e da consulta ([doc](docs/dataprev.md)) |
+| Comprasnet | `src/comprasnet/` | Python | valida o mesmo login GOV.BR no Comprasnet |
+| Certidão eleitoral (TSE) | `tse/` | Node | solicita e baixa a certidão de quitação eleitoral ([README](tse/README.md)) |
+
+O núcleo compartilhado são `src/captcha/` (navegador Chrome/Xvfb e solver 3×3 de
+hCaptcha) e `src/auth/` (SSO GOV.BR, handoff de senha, diagnóstico de página).
+`runner.py` mantém o comando do INSS.
 
 [`inss-query` and the MCP](docs/inss-query.md) share the browser-to-HTTP login:
 Chrome handles bootstrap, CPF and captcha, then closes before password/API login.
