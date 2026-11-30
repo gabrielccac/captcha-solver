@@ -49,6 +49,11 @@ def modal_clip(page, box):
     return clamp_clip(box, viewport["width"], viewport["height"])
 
 
+# Em 6 desafios reais o veredito chegou em 0,5 a 2,9 s; perguntar de 250 em 250 ms
+# em vez de 500 em 500 ms detecta o fim no dobro da resolução sem custo de rede.
+VERDICT_POLL_MS = 250
+
+
 def click(page, x, y):
     page.mouse.move(x + random.uniform(-3, 3), y + random.uniform(-3, 3), steps=12)
     page.wait_for_timeout(random.randint(150, 250))
@@ -213,7 +218,7 @@ def solve_round(page, out_dir, rnd, model, reasoning_effort=None,
     deadline = time.monotonic() + 15
     candidate = None
     while time.monotonic() < deadline and not (st["tok"] > 0 or st["done"]):
-        page.wait_for_timeout(500)
+        page.wait_for_timeout(VERDICT_POLL_MS)
         st = page_state(page, success_selector)
         if st["tok"] > 0 or st["done"]:
             info["next_round_ready"] = True

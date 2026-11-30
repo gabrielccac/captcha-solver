@@ -18,6 +18,7 @@ from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 from auth.govbr import AuthError, fragment_param
 from captcha import hcaptcha
+from captcha.interactions import DynamicInteractions
 from captcha.browser import ManagedBrowser, _x11 as _x11_display
 from inss.http_errors import observe, request_failure
 from inss.session import login_failure, submit_cpf, submit_password
@@ -44,7 +45,7 @@ WAIT_SECONDS = 40
 TOKEN_WAIT_SECONDS = 8
 TOKEN_SLOW_SECONDS = 20
 TOKEN_AFTER_DOCUMENT_SECONDS = 6
-POLL_SECONDS = 0.5
+POLL_SECONDS = 0.25
 TRANSIENT_RETRIES = 2
 TRANSIENT_WAIT_SECONDS = 5
 
@@ -224,6 +225,39 @@ def browser_source_label(headless=False):
     return "xvfb_chrome" if _x11_display() else "chrome_display"
 
 
+def solve_captcha(page, images, receipt, api_key, selector=PASSWORD_SELECTOR):
+    """Resolve o hCaptcha até o widget liberar, confirmando a seleção antes de submeter.
+
+    Sem confirmação o envio era cego: esperava 2,5 s fixos e submetia, mesmo quando um
+    clique não registrava. A conferência dos marcadores substitui a espera fixa por uma
+    condição — e transforma "clique perdido" em ``captcha_selection_not_confirmed``,
+    que é um código passageiro e ganha outra tentativa em vez de virar falha muda.
+    """
+    selection = DynamicInteractions(short_clicks=True)
+    receipt["selection_backend"] = "visual"
+    try:
+        for round_index in range(MAX_ROUNDS):
+            if hcaptcha.page_state(page, selector).get("done"):
+                break
+            with redirect_stderr(io.StringIO()):
+                done, info = hcaptcha.solve_round(page, images, round_index, MODEL, "minimal",
+                                                  selector, api_key=api_key,
+                                                  interactions=selection)
+            receipt.setdefault("rounds", []).append({key: info[key] for key in
+                ("round", "modal_wait_s", "capture_s", "extract_s", "solve_s",
+                 "click_s", "verdict_s") if isinstance(info.get(key), (int, float))})
+            if info.get("why") == "selection_not_confirmed":
+                raise AuthError("captcha_selection_not_confirmed")
+            if "solve_error" in info:
+                raise AuthError("solver_provider_error")
+            if done or hcaptcha.page_state(page, selector).get("done"):
+                break
+    finally:
+        receipt["selection"] = selection.metrics
+    if not page.query_selector(selector):
+        raise AuthError("captcha_not_accepted")
+
+
 def browser_leg(cpf, password, api_key, receipt, phase, cdp_url="", headless=False):
     """Gateway, CPF, hCaptcha, senha no próprio formulário e captura do token."""
     with ExitStack() as resources:
@@ -263,23 +297,7 @@ def browser_leg(cpf, password, api_key, receipt, phase, cdp_url="", headless=Fal
                 if time.monotonic() > deadline:
                     raise AuthError("captcha_challenge_missing")
                 page.wait_for_timeout(500)
-            for round_index in range(MAX_ROUNDS):
-                if hcaptcha.page_state(page, PASSWORD_SELECTOR).get("done"):
-                    break
-                with redirect_stderr(io.StringIO()):
-                    done, info = hcaptcha.solve_round(page, images, round_index, MODEL,
-                        "minimal", PASSWORD_SELECTOR, api_key=api_key)
-                receipt.setdefault("rounds", []).append({key: info[key] for key in
-                    ("round", "modal_wait_s", "capture_s", "extract_s", "solve_s",
-                     "click_s", "verdict_s") if isinstance(info.get(key), (int, float))})
-                if info.get("why") == "selection_not_confirmed":
-                    raise AuthError("captcha_selection_not_confirmed")
-                if "solve_error" in info:
-                    raise AuthError("solver_provider_error")
-                if done or hcaptcha.page_state(page, PASSWORD_SELECTOR).get("done"):
-                    break
-            if not page.query_selector(PASSWORD_SELECTOR):
-                raise AuthError("captcha_not_accepted")
+            solve_captcha(page, images, receipt, api_key)
         phase("password")
         watch = callback_watch(page)
         submit_password(page, password, APPLICATION_HOST)
