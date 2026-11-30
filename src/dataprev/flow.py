@@ -36,12 +36,13 @@ def credentials(values):
     return cpf, values["GOVBR_PASSWORD"], values["OPENROUTER_API_KEY"]
 
 
-# Medido em 55 execuções reais com dados reais: a falha dominante é externa e
-# passageira — silêncio do portal no token (26%), captcha que não emite token (9%),
-# resposta vazia do upstream (7%) e state do gov.br (9%). Cada tentativa abre uma
-# sessão nova, então repetir é o que converte essas falhas em documento, ao custo
-# de outro hCaptcha e de cerca de 90 segundos.
-RETRY_ATTEMPTS = 2
+# Medido em execuções reais: a falha dominante é externa e passageira — silêncio do
+# portal no token (~26%), captcha que não emite token (~9%), resposta vazia do
+# upstream (~7%). Uma tentativa extra converte boa parte disso em documento, mas
+# cada uma custa um login inteiro (~45 s) e três tentativas chegaram a 135 s para
+# ainda falhar. Por isso o padrão é uma tentativa extra, não duas: o chamador decide
+# se vale insistir depois, quando o portal já teve tempo de sair da condição ruim.
+RETRY_ATTEMPTS = 1
 RETRY_WAIT_SECONDS = 10
 
 TRANSIENT_CODES = {

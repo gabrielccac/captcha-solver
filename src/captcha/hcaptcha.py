@@ -54,6 +54,11 @@ def modal_clip(page, box):
 VERDICT_POLL_MS = 250
 
 
+def missing_marks(expected, observed):
+    """Escolhas que o widget não marcou: só elas precisam de um novo clique."""
+    return sorted(set(expected) - set(observed))
+
+
 def click(page, x, y):
     page.mouse.move(x + random.uniform(-3, 3), y + random.uniform(-3, 3), steps=12)
     page.wait_for_timeout(random.randint(150, 250))
@@ -205,8 +210,24 @@ def solve_round(page, out_dir, rnd, model, reasoning_effort=None,
         # settle: let widget register all toggles before submitting (race fix)
         if interactions is None:
             page.wait_for_timeout(2500)
-        elif not interactions.wait_ready(page,clip):
-            return False, {**info, "why":"selection_not_confirmed"}
+        elif not interactions.wait_ready(page, clip):
+            # O widget às vezes perde um clique quando os tiles se redesenham entre um
+            # toque e outro: medido em execução real, 4 escolhas viraram 2 marcadas.
+            # Antes de desistir, reclicar só o que faltou custa ~1 s; desistir custa a
+            # tentativa inteira (~40 s) e a nova sessão que vem depois.
+            faltando = missing_marks(idx, interactions.metrics[-1]["observed_selection"])
+            if not faltando:
+                return False, {**info, "why": "selection_not_confirmed"}
+            for n in faltando:
+                boxes = wait_modal(page, timeout_s=5)
+                if not boxes:
+                    break
+                clip = modal_clip(page, boxes[0])
+                centers = tile_centers_page(boxes[0], clip, grid)
+                interactions.click(page, *centers[n - 1])
+            info["reclicked"] = faltando
+            if not interactions.wait_ready(page, clip):
+                return False, {**info, "why": "selection_not_confirmed"}
         click_target(page, ax, ay)
         info["submitted"] = True
     else:

@@ -147,7 +147,7 @@ def test_retry_nao_insiste_em_erro_de_credencial(monkeypatch, tmp_path, capsys):
     assert len(final["attempts"]) == 1
 
 
-def test_o_padrao_do_produto_repete_a_falha_passageira_ate_tres_vezes(monkeypatch, tmp_path, capsys):
+def test_o_padrao_do_produto_repete_a_falha_passageira_uma_vez(monkeypatch, tmp_path, capsys):
     chamadas = []
 
     def login(session, cpf, password, api_key, *, receipt=None, cdp_url="", progress=None,
@@ -159,8 +159,9 @@ def test_o_padrao_do_produto_repete_a_falha_passageira_ate_tres_vezes(monkeypatc
     code, final, _ = run_flow(monkeypatch, tmp_path, extra=("--retry-wait", "0"),
                               login=login, defaults=True)
     assert code == 3
-    assert len(chamadas) == dataprev_flow.RETRY_ATTEMPTS + 1
-    assert [tentativa["tentativa"] for tentativa in final["attempts"]] == [1, 2, 3]
+    assert dataprev_flow.RETRY_ATTEMPTS == 1
+    assert len(chamadas) == 2
+    assert [tentativa["tentativa"] for tentativa in final["attempts"]] == [1, 2]
     assert final["code"] == "token_not_captured"
 
 

@@ -34,6 +34,10 @@ ACCOUNT_FIELD = 'input[name="accountId"], input#accountId'
 PASSWORD_SELECTOR = 'input[type="password"]'
 MODEL = "meta/muse-spark-1.3-contributor"
 MAX_ROUNDS = 3
+# Quando o modal do hCaptcha vai aparecer, aparece em 1 a 2 s; em execução real uma
+# tentativa esperou 30 s por um modal que nunca veio. 10 s cobrem o caso lento medido
+# e cortam 20 s do pior caminho.
+CAPTCHA_MODAL_SECONDS = 10
 WAIT_SECONDS = 40
 # Em 18 execuções reais bem-sucedidas o token chegou entre 335 ms e 1,8 s (mediana
 # 548 ms); nas falhas silenciosas ele nunca veio. A janela curta é 8 s — 4,4x o
@@ -246,6 +250,9 @@ def solve_captcha(page, images, receipt, api_key, selector=PASSWORD_SELECTOR):
             receipt.setdefault("rounds", []).append({key: info[key] for key in
                 ("round", "modal_wait_s", "capture_s", "extract_s", "solve_s",
                  "click_s", "verdict_s") if isinstance(info.get(key), (int, float))})
+            if info.get("reclicked"):
+                receipt.setdefault("reclicks", []).append({"round": round_index,
+                                                           "tiles": info["reclicked"]})
             if info.get("why") == "selection_not_confirmed":
                 raise AuthError("captcha_selection_not_confirmed")
             if "solve_error" in info:
@@ -288,7 +295,7 @@ def browser_leg(cpf, password, api_key, receipt, phase, cdp_url="", headless=Fal
         submit_cpf(page, masked)
         phase("captcha")
         with TemporaryDirectory(prefix="dataprev-captcha-") as images:
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + CAPTCHA_MODAL_SECONDS
             while not hcaptcha.vis_modal(page) and not hcaptcha.page_state(
                     page, PASSWORD_SELECTOR).get("done"):
                 failure = login_failure(page)

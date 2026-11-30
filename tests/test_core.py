@@ -54,6 +54,11 @@ class CoreTests(unittest.TestCase):
                                            (col + 1) * 100, row * 100 + 51))
         self.assertTrue(hcaptcha.tiles_ready(crop, grid))
 
+    def test_missing_marks_names_only_the_tiles_the_widget_did_not_mark(self):
+        self.assertEqual(hcaptcha.missing_marks([4, 5, 7, 8], [4, 5]), [7, 8])
+        self.assertEqual(hcaptcha.missing_marks([1, 2], [2, 1]), [])
+        self.assertEqual(hcaptcha.missing_marks([3], [3, 4]), [])
+
     def test_grid_difference_detects_a_new_grid(self):
         old = Image.new("RGB", (30, 30), "black")
         new = Image.new("RGB", (30, 30), "white")

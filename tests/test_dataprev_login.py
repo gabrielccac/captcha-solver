@@ -261,6 +261,19 @@ def test_the_captcha_round_confirms_the_selection_instead_of_waiting_fixed(monke
     assert receipt["rounds"] == [{"round": 0, "click_s": 1.0}]
 
 
+def test_a_reclicked_round_is_recorded_in_the_receipt(monkeypatch):
+    def solve_round(page, out_dir, rnd, model, *args, **kwargs):
+        page.rodadas += 1
+        return True, {"round": rnd, "reclicked": [7, 8]}
+
+    monkeypatch.setattr(dataprev_login.hcaptcha, "solve_round", solve_round)
+    monkeypatch.setattr(dataprev_login.hcaptcha, "page_state",
+                        lambda page, selector: {"done": page.liberado_apos <= page.rodadas})
+    receipt = {}
+    dataprev_login.solve_captcha(CaptchaPage(liberado_apos_rodadas=1), "", receipt, "chave")
+    assert receipt["reclicks"] == [{"round": 0, "tiles": [7, 8]}]
+
+
 def test_a_lost_click_becomes_a_retryable_code(monkeypatch):
     def solve_round(page, out_dir, rnd, model, *args, **kwargs):
         page.rodadas += 1
