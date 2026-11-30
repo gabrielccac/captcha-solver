@@ -9,6 +9,7 @@ import requests
 
 from auth.govbr import AuthError
 from dataprev import login as dataprev_login
+from dataprev import token as dataprev_token
 from dataprev.client import BASE, TOKEN
 
 CPF = "12345678901"
@@ -146,7 +147,7 @@ class Page:
 
 def test_token_is_taken_from_localstorage_after_the_redirect(monkeypatch):
     page = Page("https://cadunico.dataprev.gov.br/#/home", token="fixture-token")
-    monkeypatch.setattr(dataprev_login, "login_failure", lambda page: None)
+    monkeypatch.setattr(dataprev_token, "login_failure", lambda page: None)
     receipt = {}
     assert dataprev_login.wait_for_token(page, receipt, timeout=1) == "fixture-token"
     assert "final_host" not in receipt
@@ -160,9 +161,9 @@ def test_token_is_also_read_from_the_url_fragment():
 def test_wait_timeout_records_the_fragment_shape_without_token_values(monkeypatch):
     page = Page("https://cadunico.dataprev.gov.br/#/home?retorno=valor-nao-lido", token="")
     page.evaluate = lambda script: [] if "localStorage" in script else ""
-    monkeypatch.setattr(dataprev_login, "login_failure", lambda page: None)
+    monkeypatch.setattr(dataprev_token, "login_failure", lambda page: None)
     receipt = {}
-    assert dataprev_login.wait_for_token(page, receipt, timeout=0.2) == ""
+    assert dataprev_login.wait_for_token(page, receipt, timeout=0.2, slow_timeout=0.2) == ""
     assert receipt["final_fragment_params"] == ["retorno"]
     assert receipt["final_storage_keys"] == []
     assert "valor-nao-lido" not in json.dumps(receipt)
@@ -171,9 +172,9 @@ def test_wait_timeout_records_the_fragment_shape_without_token_values(monkeypatc
 def test_wait_timeout_records_the_localstorage_keys_when_the_fragment_is_empty(monkeypatch):
     page = Page("https://cadunico.dataprev.gov.br/#/home", token="")
     page.evaluate = lambda script: ["session", "token", "usuario"] if "Object.keys" in script else ""
-    monkeypatch.setattr(dataprev_login, "login_failure", lambda page: None)
+    monkeypatch.setattr(dataprev_token, "login_failure", lambda page: None)
     receipt = {}
-    assert dataprev_login.wait_for_token(page, receipt, timeout=0.2) == ""
+    assert dataprev_login.wait_for_token(page, receipt, timeout=0.2, slow_timeout=0.2) == ""
     assert receipt["final_fragment_params"] == []
     assert receipt["final_storage_keys"] == ["session", "token", "usuario"]
 
@@ -196,9 +197,9 @@ def test_login_reports_phase_progress_as_it_happens(monkeypatch):
 
 def test_wait_reports_the_final_host_when_the_token_never_arrives(monkeypatch):
     page = Page("https://sso.acesso.gov.br/login?client_id=fixture")
-    monkeypatch.setattr(dataprev_login, "login_failure", lambda page: None)
+    monkeypatch.setattr(dataprev_token, "login_failure", lambda page: None)
     receipt = {}
-    assert dataprev_login.wait_for_token(page, receipt, timeout=0.2) == ""
+    assert dataprev_login.wait_for_token(page, receipt, timeout=0.2, slow_timeout=0.2) == ""
     assert receipt["final_host"] == "sso.acesso.gov.br"
 
 
@@ -207,14 +208,14 @@ def test_wait_raises_the_classified_login_failure(monkeypatch):
         code = "invalid_credentials"
 
     page = Page("https://sso.acesso.gov.br/login", failure=Failure())
-    monkeypatch.setattr(dataprev_login, "login_failure", lambda page: page.failure)
+    monkeypatch.setattr(dataprev_token, "login_failure", lambda page: page.failure)
     with pytest.raises(AuthError, match="^invalid_credentials$"):
         dataprev_login.wait_for_token(page, {}, timeout=1)
 
 
 def test_cold_login_does_not_wait_for_a_token_before_the_account_form(monkeypatch):
-    monkeypatch.setattr(dataprev_login, "login_failure", lambda page: None)
-    monkeypatch.setattr(dataprev_login, "application_token", lambda page: "")
+    monkeypatch.setattr(dataprev_token, "login_failure", lambda page: None)
+    monkeypatch.setattr(dataprev_token, "application_token", lambda page: "")
     page = Page("https://sso.acesso.gov.br/login?client_id=fixture")
     page.query_selector = lambda selector: object()
     started = time.monotonic()
@@ -223,7 +224,7 @@ def test_cold_login_does_not_wait_for_a_token_before_the_account_form(monkeypatc
 
 
 def test_warm_login_returns_the_token_without_asking_for_the_form(monkeypatch):
-    monkeypatch.setattr(dataprev_login, "login_failure", lambda page: None)
+    monkeypatch.setattr(dataprev_token, "login_failure", lambda page: None)
     page = Page("https://cadunico.dataprev.gov.br/#/home", token="fixture-token")
     page.query_selector = lambda selector: pytest.fail("não deveria procurar o formulário")
     assert dataprev_login.wait_outcome(page, {}, timeout=5) == ("token", "fixture-token")

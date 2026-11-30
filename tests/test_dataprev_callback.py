@@ -12,6 +12,7 @@ from playwright.sync_api import Error as PlaywrightError
 from auth.govbr import AuthError
 from dataprev import callback
 from dataprev import login as dataprev_login
+from dataprev import token as dataprev_token
 
 HOME = "https://cadunico.dataprev.gov.br/#/home"
 CALLBACK = "https://cadunico.dataprev.gov.br/transacional/login/oauth2/code/gateway"
@@ -61,7 +62,7 @@ def transient(status=503):
 
 
 def quiet_login_failure(monkeypatch):
-    monkeypatch.setattr(dataprev_login, "login_failure", lambda page: None)
+    monkeypatch.setattr(dataprev_token, "login_failure", lambda page: None)
 
 
 @pytest.mark.parametrize("params,status,kind,code", [
