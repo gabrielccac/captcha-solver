@@ -20,7 +20,7 @@ from auth.govbr import AuthError, fragment_param
 from captcha import hcaptcha
 from captcha.browser import ManagedBrowser, _x11 as _x11_display
 from inss.http_errors import observe, request_failure
-from inss.session import login_failure, submit_cpf, submit_password
+from govbr import login_failure, submit_cpf, submit_password
 from .client import DataprevClient, ServiceError, claims, prepare
 
 PORTAL = "https://cadunico.dataprev.gov.br/"
@@ -184,7 +184,7 @@ def browser_leg(cpf, password, api_key, receipt, phase, cdp_url="", headless=Fal
             if not page.query_selector(PASSWORD_SELECTOR):
                 raise AuthError("captcha_not_accepted")
         phase("password")
-        submit_password(page, password, APPLICATION_HOST)
+        submit_password(page, password, landing_host=APPLICATION_HOST)
 
         try:
             authorize = page.get_by_role("button", name="Autorizar", exact=True)

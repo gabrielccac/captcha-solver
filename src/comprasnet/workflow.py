@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 
 from captcha.browser import ManagedBrowser
 from captcha.hcaptcha import page_state, solve_round, vis_modal
-from inss.session import LoginError, submit_cpf, submit_password
+from govbr import LoginError, submit_cpf, submit_password
 from inss.workflow import find_page, load_dotenv, log
 
 START_URL = "https://www.comprasnet.gov.br/seguro/loginPortalFornecedor.asp"
@@ -95,7 +95,7 @@ def main():
                     if not page_state(page, PASSWORD_SELECTOR).get("done"):
                         raise RuntimeError("captcha did not reach password stage")
                     try:
-                        submit_password(page, password, LANDING_HOST)
+                        submit_password(page, password, landing_host=LANDING_HOST)
                     except LoginError as error:
                         receipt.update(fatal=str(error), error_code=error.code,
                                        login_evidence=error.evidence)

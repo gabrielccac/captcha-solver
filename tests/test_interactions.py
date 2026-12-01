@@ -167,7 +167,7 @@ def test_short_cpf_waits_for_value_and_button_without_changing_typing(monkeypatc
 
 
 def test_incomplete_cpf_is_not_submitted(monkeypatch):
-    monkeypatch.setattr(session,'human_type',Mock())
+    monkeypatch.setattr('govbr.login.human_type',Mock())
     page=Mock()
     page.locator.return_value.first.input_value.return_value='000'
     with pytest.raises(RuntimeError,match='cpf_input_not_ready'):

@@ -1,4 +1,8 @@
 """Gov.br session leg: authorize -> CPF submit -> password submit -> token harvest.
+
+A digitação no SSO e o reconhecimento das recusas do provedor vêm de `govbr`;
+o que é do Meu INSS fica aqui: a URL de autorização, a tela de consentimento do
+serviço e a colheita do token da aplicação.
 Pure CDP-page automation (caller owns browser/page). No secrets on disk.
 """
 import base64
@@ -15,8 +19,16 @@ from urllib.parse import urlsplit
 
 import requests
 from captcha.page_error import PageError as PlaywrightError
+from govbr import login as govbr
 
 from inss.concession import parse_concession_pdf
+
+LOGIN_ERRORS = govbr.LOGIN_ERRORS
+LoginError = govbr.LoginError
+login_failure = govbr.login_failure
+human_type = govbr.human_type
+submit_cpf = govbr.submit_cpf
+CONSENTIMENTO = "Serviço: Meu INSS - Site"
 
 AUTHZ = ("https://sso.acesso.gov.br/authorize?response_type=code"
          "&client_id=autorizar.meu.inss.gov.br"
@@ -28,45 +40,6 @@ AUTHZ = ("https://sso.acesso.gov.br/authorize?response_type=code"
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/146.0.0.0 Safari/537.36")
 API = "https://vip-pmeuinss-api.inss.gov.br/apis"
-LOGIN_ERRORS = {
-    "invalid_credentials": "GOV.BR rejected the CPF or password",
-    "two_factor_required": "GOV.BR requires a two-step verification code",
-}
-
-
-class LoginError(RuntimeError):
-    def __init__(self, code, evidence):
-        super().__init__(LOGIN_ERRORS[code])
-        self.code = code
-        self.evidence = evidence
-
-
-def login_failure(page):
-    if urlsplit(page.url).hostname != "sso.acesso.gov.br":
-        return None
-    try:
-        for message in page.locator(".br-message:visible").all_inner_texts():
-            if (re.search(r"\bERL0003900\b", message)
-                    or "usuário e/ou senha inválidos" in message.casefold()):
-                provider_code = re.search(r"\bERL[0-9]+\b", message)
-                return LoginError("invalid_credentials", {
-                    "source": "visible_govbr_message", "selector": ".br-message",
-                    "provider_error_code": provider_code[0] if provider_code else None,
-                    "message": message.strip(),
-                })
-        heading = "Confirme sua identidade com a Verificação em duas etapas"
-        if (page.locator('input#otpInput[name="otpInput"]:visible').first.is_visible()
-                and page.get_by_role("heading", name=heading, exact=True).first.is_visible()):
-            return LoginError("two_factor_required", {
-                "source": "visible_govbr_otp_challenge", "heading": heading,
-                "selector": 'input#otpInput[name="otpInput"]',
-            })
-    except PlaywrightError:
-        # Navigation can replace the document while it is being inspected.
-        return None
-    return None
-
-
 def token_claims(token):
     """Read claims from the current session; this does not verify a JWT signature."""
     payload = token.split(".")[1]
@@ -133,18 +106,6 @@ def credit_windows(today=None, years=5):
     return windows
 
 
-def human_type(page, selector, text, *, short_pauses=False):
-    loc = page.locator(selector).first
-    box = loc.bounding_box(timeout=15000)
-    page.mouse.move(box["x"] + box["width"] / 2 + random.uniform(-20, 20),
-                    box["y"] + box["height"] / 2 + random.uniform(-3, 3), steps=25)
-    page.wait_for_timeout(random.randint(100,200) if short_pauses else random.randint(300,700))
-    loc.click(timeout=10000)
-    page.wait_for_timeout(random.randint(100,200) if short_pauses else random.randint(400,900))
-    for ch in text:
-        page.keyboard.type(ch, delay=random.randint(90, 220))
-
-
 def wait_for(page, js_cond, timeout_s=20, poll_ms=500, desc=""):
     """Dynamic poll: return True when js_cond is truthy, False on timeout."""
     import time
@@ -167,55 +128,11 @@ def goto_login(page):
     return m.group(1) if m else None
 
 
-def submit_cpf(page, cpf_masked, *, short_pauses=False):
-    selector='input[name="accountId"], input#accountId'
-    if short_pauses:
-        human_type(page,selector,cpf_masked,short_pauses=True)
-        entered=page.locator(selector).first.input_value()
-        if re.sub(r'\D','',entered)!=re.sub(r'\D','',cpf_masked):
-            raise RuntimeError('cpf_input_not_ready')
-    else:
-        human_type(page,selector,cpf_masked)
-        page.wait_for_timeout(random.randint(800,1400))
-    btn = page.locator('button:has-text("Continuar")').first
-    if short_pauses:
-        btn.wait_for(state='visible',timeout=10000)
-        deadline=time.monotonic()+10
-        while not btn.is_enabled():
-            if time.monotonic()>=deadline:
-                raise RuntimeError('cpf_submit_not_ready')
-            page.wait_for_timeout(50)
-    box = btn.bounding_box(timeout=10000)
-    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, steps=30)
-    page.wait_for_timeout(random.randint(100,200) if short_pauses else random.randint(500,1000))
-    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-
-
 def submit_password(page, password, landing_host="meu.inss.gov.br"):
-    human_type(page, 'input[type="password"]', password)
-    page.wait_for_timeout(random.randint(600, 1200))
-    btn = page.locator('button:has-text("Continuar"), button[type="submit"]').first
-    bx = btn.bounding_box(timeout=10000)
-    page.mouse.move(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2, steps=30)
-    page.wait_for_timeout(random.randint(400, 900))
-    page.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2)
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        host = urlsplit(page.url).hostname
-        if host == landing_host:
-            return
-        failure = login_failure(page)
-        if failure:
-            raise failure
-        if (landing_host == "meu.inss.gov.br" and host == "sso.acesso.gov.br"
-                and page.get_by_text("Serviço: Meu INSS - Site", exact=True).is_visible()):
-            authorize = page.get_by_role("button", name="Autorizar", exact=True)
-            if authorize.is_visible():
-                authorize.click(timeout=10000)
-                page.wait_for_url(lambda url: urlsplit(url).hostname == landing_host,
-                                  timeout=30000)
-                return
-        page.wait_for_timeout(500)
+    """Senha do Meu INSS: depois do SSO vem a tela de consentimento deste serviço."""
+    consentimento = CONSENTIMENTO if landing_host == "meu.inss.gov.br" else None
+    return govbr.submit_password(page, password, landing_host=landing_host,
+                                 consent_text=consentimento)
 
 
 def harvest_tokens(page, cpf_full, timeout_s=20):

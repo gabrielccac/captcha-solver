@@ -17,7 +17,7 @@ class LoginTests(unittest.TestCase):
         return page
 
     def submit(self, page, landing_host="meu.inss.gov.br"):
-        with patch("inss.session.human_type"), \
+        with patch("govbr.login.human_type"), \
              patch("inss.session.time.monotonic", side_effect=[0, 1, 31]):
             submit_password(page, "test-password", landing_host)
 
