@@ -1,6 +1,9 @@
 name: tse-egress-test
 
 on:
+  push:
+    branches:
+      - capy/tse-egress-test
   workflow_dispatch:
 
 jobs:
