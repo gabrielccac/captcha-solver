@@ -46,7 +46,7 @@ ele diz onde vale gastar a próxima medição.
 | [Silêncio do portal no SSO](achados/2026-11-30-silencio-do-portal.md) | medida | 1 em cada 5 tentativas volta sem token, sem erro do nosso lado; retry resolve |
 | [Host disputado derruba o navegador](achados/2026-11-30-host-disputado.md) | medida | executar muitos containers ao mesmo tempo leva `browser_start` de 2 s para 44 s e mata a sessão |
 | [SeleniumBase funcionou num ambiente e não em outro](achados/2026-11-30-seleniumbase-entre-ambientes.md) | relato | falta medir qual ambiente e qual erro; a pista mais provável é a mesma do egress |
-| [TSE na VPS: rede alcança, emissão recusada](achados/2026-11-30-tse-na-vps.md) | medida | da VPS o formulário e o captcha funcionam (provedor `pass: true`), mas o TSE responde 401 em 4/4 tentativas; o CadÚnico nem abre TCP 443 |
+| [TSE: a emissão passou a ser recusada em qualquer ambiente](achados/2026-12-01-tse-recusa-em-todo-ambiente.md) | medida | 401 em seis execuções e quatro ambientes, inclusive a imagem e o IP que autenticaram em 24/11; o portão é o portal, não a infraestrutura |
 | [Benchmark do CadÚnico](benchmarks/2026-11-30-cadunico.md) | medida | placar por lote, tempo por fase e distribuição de falhas |
 
 ## Dossiês em `docs/`
