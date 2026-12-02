@@ -16,10 +16,11 @@ import requests
 from playwright.sync_api import sync_playwright
 
 from captcha import cdp_page
-from captcha.page_error import PageError, PlaywrightError
+from captcha.page_error import PageError, PlaywrightError as PlaywrightError
 
 from auth.browser_captcha import adopt
 from auth.captcha import NullCaptcha
+from auth.env import load_env_file as load_env_file
 from auth.govbr import AuthError, GovBrAuth
 from auth.handoff import CaptchaHandoff, HANDOFF_SELECTOR, SSO, password_page
 from auth.page_diagnostics import is_upstream_rejection_page
@@ -33,21 +34,6 @@ PORTAL = "https://meu.inss.gov.br/"
 API = "https://vip-pmeuinss-api.inss.gov.br/apis/"
 CLIENT = "autorizar.meu.inss.gov.br"
 MODEL = "meta/muse-spark-1.3-contributor"
-
-
-def load_env_file(path):
-    """Read literal values, without evaluating shell syntax or interpolating secrets."""
-    values = {}
-    for raw in Path(path).read_text(encoding="utf-8-sig").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.removeprefix("export ").split("=", 1)
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        values[key.strip()] = value
-    return values
 
 
 def response_json(response, receipt):
