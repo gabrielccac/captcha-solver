@@ -228,7 +228,7 @@ class ClientTests(unittest.TestCase):
 
     def test_profile_is_read_once_per_session(self):
         built = client({f"/pessoa/{CPF}/tipos-perfil": FakeResponse(200, profile_body()),
-                        f"/suporte/configuracao/token": FakeResponse(200, int(CPF))})
+                        "/suporte/configuracao/token": FakeResponse(200, int(CPF))})
         built.check()
         built.profile(CPF)
         pedidos = [pedido["path"] for pedido in built.session.requests]

@@ -2,27 +2,14 @@
 
 from __future__ import annotations
 
-
-
 import io
-
-import time
-
 from contextlib import redirect_stderr
 
-
-
 from auth.govbr import AuthError
-
 from captcha import hcaptcha
-
 from captcha.interactions import DynamicInteractions
 
-
-
 from .token import PASSWORD_SELECTOR
-
-
 
 MODEL = "meta/muse-spark-1.3-contributor"
 
