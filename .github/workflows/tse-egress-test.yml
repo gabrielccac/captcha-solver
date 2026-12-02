@@ -8,10 +8,15 @@ on:
 
 jobs:
   emissao:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     defaults:
       run:
+        shell: bash
         working-directory: tse
     steps:
       - uses: actions/checkout@v4
@@ -29,23 +34,38 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Chrome, Xvfb e python3-tk
+      - name: Chrome, Xvfb e python3-tk (Linux)
+        if: runner.os == 'Linux'
         run: |
           wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
           sudo apt-get update -qq
           sudo apt-get install -y -qq ./google-chrome-stable_current_amd64.deb xvfb python3-tk > /dev/null
           google-chrome --version
+      - name: Chrome do runner (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          "/c/Program Files/Google/Chrome/Application/chrome.exe" --version
       - name: Venv com SeleniumBase
         run: |
           python -m venv "$HOME/tse-venv"
-          "$HOME/tse-venv/bin/pip" -q install -r requirements-browser.txt
-          "$HOME/tse-venv/bin/python" -c "import seleniumbase; print('seleniumbase ok')"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            "$HOME/tse-venv/Scripts/python" -m pip -q install -r requirements-browser.txt
+            "$HOME/tse-venv/Scripts/python" -c "import seleniumbase; print('seleniumbase ok')"
+          else
+            "$HOME/tse-venv/bin/pip" -q install -r requirements-browser.txt
+            "$HOME/tse-venv/bin/python" -c "import seleniumbase; print('seleniumbase ok')"
+          fi
       - run: npm ci
       - name: Env e eleitor sintetico
         run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            PYBIN="$HOME/tse-venv/Scripts/python.exe"
+          else
+            PYBIN="$HOME/tse-venv/bin/python"
+          fi
           {
             echo "OPENROUTER_API_KEY=$OPENROUTER_API_KEY"
-            echo "TSE_PYTHON=$HOME/tse-venv/bin/python"
+            echo "TSE_PYTHON=$PYBIN"
             echo "TSE_OUTPUT_DIR=$GITHUB_WORKSPACE/tse/certidoes"
             echo "TSE_CAPTCHA_BUDGET_MS=240000"
             echo "TSE_SOLVER_GRACE_MS=15000"
@@ -54,10 +74,16 @@ jobs:
           printf '%s\n' '{"cpf":"52998224725","fullName":"Maria Oliveira Santos","dateOfBirth":"1985-03-12","motherName":"Joana Oliveira Santos"}' > voter-test.json
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      - name: Emissao tunel nao, runner direto
+      - name: Emissao (Linux)
+        if: runner.os == 'Linux'
         run: |
           set -o pipefail
           timeout 400 xvfb-run -a --server-args="-screen 0 1920x1080x24" node src/cli.js voter-test.json 2>&1 | tee emissao.log
+      - name: Emissao (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          set -o pipefail
+          node src/cli.js voter-test.json 2>&1 | tee emissao.log
       - name: Marcadores do resultado
         if: always()
         run: |
@@ -68,6 +94,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tse-egress-log
+          name: tse-egress-log-${{ matrix.os }}
           path: tse/emissao.log
           if-no-files-found: ignore
