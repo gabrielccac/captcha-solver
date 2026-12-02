@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from inss.http_login import load_env_file
+from auth.env import load_env_file
 from .client import DataprevClient, ServiceError, export, save
 
 DOCUMENTS = {"comprovante": "comprovante", "consulta": "consulta_completa", "all": None}

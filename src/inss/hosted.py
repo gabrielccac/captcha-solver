@@ -8,7 +8,6 @@ import hmac
 import json
 import logging
 import os
-from pathlib import Path
 import re
 import signal
 import sys
@@ -20,13 +19,14 @@ from cryptography.fernet import Fernet
 from mcp import types
 from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import ValidationError
 import requests
 from starlette.applications import Starlette
-from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 
 from auth.govbr import AuthError
+from contracts.hosted import AuthJobRequest, ProxyRequest
 from .hosted_catalog import CATALOG, redact_tokens, resolve
 from .hosted_store import ServiceError, Store
 from .hosted_worker import freeze, thaw
@@ -112,12 +112,14 @@ class Service:
         self.session_locks = WeakValueDictionary()
 
     def enqueue(self, owner, cpf, password, idem=None):
-        if (not isinstance(cpf, str) or not re.fullmatch(r'[0-9]{11}|[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}', cpf)
-                or not isinstance(password, str) or not 1<=len(password)<=256):
-            raise ServiceError('invalid_credentials_input')
+        try:
+            credentials = AuthJobRequest(cpf=cpf, password=password)
+        except ValidationError:
+            raise ServiceError('invalid_credentials_input') from None
         if idem is not None and (not isinstance(idem, str) or not re.fullmatch(r'[A-Za-z0-9_-]{8,128}', idem)):
             raise ServiceError('invalid_idempotency_key')
-        return self.store.enqueue(owner, {'cpf': re.sub(r'\D', '', cpf), 'password': password}, idem)
+        return self.store.enqueue(owner, {'cpf': re.sub(r'\D', '', credentials.cpf),
+                                          'password': credentials.password}, idem)
 
     async def login_worker(self, credentials):
         credentials['api_key'] = self.config.api_key
@@ -208,6 +210,11 @@ class Service:
     async def request(self, owner, session_id, path, query):
         # Validate before a potential renewal, so a rejected path has no upstream side effects.
         existing, _, _ = self.store.session(owner, session_id)
+        try:
+            values = ProxyRequest(path=path, query=query)
+        except ValidationError:
+            raise ServiceError('invalid_request') from None
+        path, query = values.path, values.query
         resolve(path, query, existing)
         bundle, version, _, _ = await self.fresh(owner, session_id)
         try:
@@ -368,12 +375,12 @@ def create_app(config, *, service=None, start_worker=True):
                     except asyncio.CancelledError:
                         pass
 
-    async def body(request, keys):
+    async def body(request, model):
         try:
             value = await request.json()
         except (ValueError, UnicodeError):
             raise ServiceError('invalid_json') from None
-        if not isinstance(value, dict) or set(value)-set(keys):
+        if not isinstance(value, dict) or value.keys() - model.model_fields.keys():
             raise ServiceError('invalid_fields')
         return value
 
@@ -383,7 +390,7 @@ def create_app(config, *, service=None, start_worker=True):
             if name=='catalog':
                 result = {'endpoints': CATALOG}
             elif name=='start':
-                values = await body(request, ('cpf','password'))
+                values = await body(request, AuthJobRequest)
                 result = service.enqueue(owner, values.get('cpf'), values.get('password'), request.headers.get('Idempotency-Key'))
                 return JSONResponse(result, 202)
             elif name=='job':
@@ -398,7 +405,7 @@ def create_app(config, *, service=None, start_worker=True):
             elif name=='export':
                 result = await service.export(owner, params['session_id'])
             else:
-                values = await body(request, ('path','query'))
+                values = await body(request, ProxyRequest)
                 result = await service.request(owner, params['session_id'], values.get('path'), values.get('query', {}))
                 pdf = result.pop('body', None)
                 if pdf is not None:

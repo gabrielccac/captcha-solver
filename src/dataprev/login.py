@@ -16,11 +16,11 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
+from auth.browser_login import login_failure, submit_cpf, submit_password
 from auth.govbr import AuthError, fragment_param
+from auth.http_errors import observe, request_failure
 from captcha import hcaptcha
 from captcha.browser import ManagedBrowser, _x11 as _x11_display
-from inss.http_errors import observe, request_failure
-from inss.session import login_failure, submit_cpf, submit_password
 from .client import DataprevClient, ServiceError, claims, prepare
 
 PORTAL = "https://cadunico.dataprev.gov.br/"
