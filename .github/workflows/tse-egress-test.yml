@@ -59,7 +59,7 @@ jobs:
       - name: Env e eleitor sintetico
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
-            PYBIN="$HOME/tse-venv/Scripts/python.exe"
+            PYBIN=$(cygpath -w "$HOME/tse-venv/Scripts/python.exe")
           else
             PYBIN="$HOME/tse-venv/bin/python"
           fi
