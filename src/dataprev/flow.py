@@ -17,8 +17,8 @@ from pathlib import Path
 
 import requests
 
+from auth.env import load_env_file
 from auth.govbr import AuthError
-from inss.http_login import load_env_file
 from .client import DataprevClient, ServiceError
 from .login import login
 from .query import CREDENTIAL_CODES, collect

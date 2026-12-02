@@ -11,10 +11,10 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
 
+from auth.browser_login import LoginError, find_page, log, submit_cpf, submit_password
+from auth.env import load_dotenv
 from captcha.browser import ManagedBrowser
 from captcha.hcaptcha import page_state, solve_round, vis_modal
-from inss.session import LoginError, submit_cpf, submit_password
-from inss.workflow import find_page, load_dotenv, log
 
 START_URL = "https://www.comprasnet.gov.br/seguro/loginPortalFornecedor.asp"
 LANDING_HOST = "www.comprasnet.gov.br"

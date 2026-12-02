@@ -1,7 +1,6 @@
 """Testes offline do fluxo completo do CadÚnico (sem rede, sem browser)."""
 import json
 import sys
-from pathlib import Path
 
 import pytest
 

@@ -7,7 +7,6 @@ import sqlite3
 import time
 
 from cryptography.fernet import Fernet
-from mcp import types
 import pytest
 import requests
 from starlette.testclient import TestClient
@@ -228,6 +227,30 @@ def test_rest_auth_ownership_idempotency_and_export_capability(service,monkeypat
         assert client.post('/v1/auth/jobs',headers=auth,json={'cpf':'bad','password':'fixture-password'}).json()=={'error':'invalid_credentials_input'}
         assert client.delete('/v1/sessions/'+session_id,headers=auth).status_code==200
         assert client.get('/v1/sessions/'+session_id,headers=auth).status_code==404
+
+
+def test_rest_validation_preserves_errors_and_proxy_ownership_order(service):
+    session_id = add_session(service)
+    auth = {'Authorization': 'Bearer ' + 'a' * 40}
+    other = {'Authorization': 'Bearer ' + 'b' * 40}
+    with TestClient(hosted.create_app(service.config, service=service, start_worker=False)) as client:
+        login = '/v1/auth/jobs'
+        proxy = f'/v1/sessions/{session_id}/request'
+        cases = [
+            (login, [], auth, 400, 'invalid_fields'),
+            (login, {'extra': True}, auth, 400, 'invalid_fields'),
+            (login, {'cpf': 12345678901, 'password': 'sample'}, auth, 400, 'invalid_credentials_input'),
+            (login, {'cpf': '01234567890\n', 'password': 'sample'}, auth, 400, 'invalid_credentials_input'),
+            (login, {'cpf': '01234567890'}, auth, 400, 'invalid_credentials_input'),
+            (proxy, {'path': 123}, auth, 400, 'invalid_request'),
+            (proxy, {'path': 123}, other, 404, 'session_not_found'),
+            (proxy, {'path': 123, 'extra': True}, other, 400, 'invalid_fields'),
+            (proxy, {'path': '/usuarioservices/info/{cpf}', 'query': None}, auth, 400, 'invalid_request'),
+        ]
+        for path, payload, headers, status, code in cases:
+            response = client.post(path, headers=headers, json=payload)
+            assert response.status_code == status
+            assert response.json() == {'error': code}
 
 
 def test_mcp_stateless_tools_keep_owner_isolation_and_never_expose_export(service):
