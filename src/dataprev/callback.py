@@ -12,8 +12,8 @@ resposta nunca são copiados para o recibo, porque nem chegam a ser guardados.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 import time
+from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
 CALLBACK_HOSTS = {"cadunico.dataprev.gov.br", "meucadunico.dataprev.gov.br",
@@ -99,7 +99,7 @@ class CallbackWatch:
         self.last_document = ""
         self.document_at: float | None = None
         self.errors: list[tuple[str, int, str]] = []
-        self._error_keys: set[tuple[str, int]] = set()
+        self._error_keys: set[tuple[str, int, str]] = set()
         self.empty_200s: list[tuple[str, str, str]] = []
 
     def observe(self, response) -> None:
@@ -151,6 +151,8 @@ def _content_length(response):
     try:
         value = headers.get("content-length")
     except AttributeError:
+        return None
+    if value is None:
         return None
     try:
         return int(value)

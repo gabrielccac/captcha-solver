@@ -12,27 +12,15 @@ espera lê a página e escuta as respostas do callback, em vez de adivinhar por 
 
 from __future__ import annotations
 
-
-
 import time
-
 from urllib.parse import parse_qs, urlsplit
-
-
 
 from playwright.sync_api import Error as PlaywrightError
 
-
-
+from auth.browser_login import login_failure
 from auth.govbr import AuthError, fragment_param
 
-from inss.session import login_failure
-
-
-
 from . import callback
-
-
 
 SSO_HOST = "sso.acesso.gov.br"
 

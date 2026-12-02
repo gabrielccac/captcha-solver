@@ -128,7 +128,7 @@ def _decode(value) -> bytes | None:
 
 
 def _failure(error, receipt):
-    from inss.http_errors import request_failure
+    from auth.http_errors import request_failure
     return request_failure(error, receipt)
 
 

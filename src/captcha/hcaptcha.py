@@ -26,6 +26,28 @@ STATE_JS = """(successSelector) => ({
   frames: document.querySelectorAll('iframe[src*="hcaptcha"]').length
 })"""
 VIEWPORT_JS = "() => ({width: innerWidth, height: innerHeight})"
+RESET_JS = r"""() => {
+  const words = [/tente\s+novamente/i, /tentar\s+novamente/i, /try\s+again/i,
+                 /please\s+try\s+again/i, /algo\s+deu\s+errado/i, /something\s+went\s+wrong/i];
+  const hit = (text) => words.some((r) => r.test(text || ''));
+  let found = false;
+  document.querySelectorAll('iframe[src*="hcaptcha"]').forEach((frame) => {
+    try {
+      const doc = frame.contentDocument;
+      if (doc && hit(doc.body && doc.body.innerText)) found = true;
+    } catch (error) { /* cross-origin: the frame's own text is not readable */ }
+  });
+  const body = document.body ? document.body.innerText : '';
+  return found || hit(body);
+}"""
+
+
+def reset_notice(page):
+    """True when the widget says the challenge restarted (a wrong answer resets it)."""
+    try:
+        return bool(page.evaluate(RESET_JS))
+    except Exception:
+        return False
 
 
 def log(msg):
@@ -112,6 +134,16 @@ def tiles_ready(crop, grid):
                for stat in stats)
 
 
+def ready_budget(rnd):
+    """Wait longer on later rounds: a distant egress delivers the challenge assets slowly."""
+    try:
+        base = float(os.environ.get("INSS_TILE_READY_S", 8))
+        step = float(os.environ.get("INSS_TILE_READY_STEP_S", 4))
+    except ValueError:
+        base, step = 8.0, 4.0
+    return base + step * max(0, rnd)
+
+
 def capture_challenge(page, out_dir, rnd, interactions=None, vision_solver=None):
     """Espera o modal, tira o print e garante que os tiles carregaram.
 
@@ -123,7 +155,12 @@ def capture_challenge(page, out_dir, rnd, interactions=None, vision_solver=None)
         return None, None, None, "no-modal"
     clip = modal_clip(page, boxes[0])
     shot_path = os.path.join(out_dir, f"r{rnd}-modal.png")
-    deadline = time.monotonic() + 8
+    boxes = wait_modal(page)
+    if not boxes:
+        return None, None, None, "no-modal"
+    clip = modal_clip(page, boxes[0])
+    shot_path = os.path.join(out_dir, f"r{rnd}-modal.png")
+    deadline = time.monotonic() + ready_budget(rnd)
     while True:
         clip = shot(page, shot_path, clip)
         if not clip:
@@ -260,6 +297,7 @@ def solve_round(page, out_dir, rnd, model, reasoning_effort=None,
     info = {"round": rnd}
     t0 = time.monotonic()
     crop, grid, clip, motivo = capture_challenge(page, out_dir, rnd, interactions, vision_solver)
+    info["tile_budget_s"] = ready_budget(rnd)
     info["modal_wait_s"] = round(time.monotonic() - t0, 1)
     if crop is None:
         return False, {**info, "why": motivo}

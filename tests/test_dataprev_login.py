@@ -155,7 +155,7 @@ def test_token_is_taken_from_localstorage_after_the_redirect(monkeypatch):
 
 def test_token_is_also_read_from_the_url_fragment():
     page = Page("https://cadunico.dataprev.gov.br/#/successLogin?token=fixture-fragment", token="")
-    assert dataprev_login.application_token(page) == "fixture-fragment"
+    assert dataprev_token.application_token(page) == "fixture-fragment"
 
 
 def test_wait_timeout_records_the_fragment_shape_without_token_values(monkeypatch):

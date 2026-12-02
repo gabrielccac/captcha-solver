@@ -22,15 +22,13 @@ from __future__ import annotations
 
 
 
-import io
 
 import time
 
-from contextlib import ExitStack, redirect_stderr
+from contextlib import ExitStack
 
 from tempfile import TemporaryDirectory
 
-from urllib.parse import urlsplit
 
 
 
@@ -38,33 +36,18 @@ import requests
 
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
-
-
+from auth.browser_login import login_failure, submit_cpf, submit_password
 from auth.govbr import AuthError
-
+from auth.http_errors import observe, request_failure
 from captcha import hcaptcha
 
 from captcha.browser import ManagedBrowser, _x11 as _x11_display
 
-from inss.http_errors import observe, request_failure
-
-from inss.session import login_failure, submit_cpf, submit_password
-
-from . import callback
-
-from .captcha import CAPTCHA_MODAL_SECONDS, MAX_ROUNDS, MODEL, solve_captcha
+from .captcha import CAPTCHA_MODAL_SECONDS, MODEL, solve_captcha
 
 from .client import DataprevClient, ServiceError, claims, prepare
 
-from .token import (ACCOUNT_FIELD, PASSWORD_SELECTOR, POLL_SECONDS,
-
-                    TOKEN_AFTER_DOCUMENT_SECONDS, TOKEN_SLOW_SECONDS, TOKEN_WAIT_SECONDS,
-
-                    TRANSIENT_RETRIES, TRANSIENT_WAIT_SECONDS, WAIT_SECONDS,
-
-                    application_token, callback_outcome, callback_watch, fragment_params,
-
-                    retry_transient, storage_keys, wait_for_token, wait_outcome)
+from .token import (PASSWORD_SELECTOR, callback_watch, wait_for_token, wait_outcome)
 
 
 
